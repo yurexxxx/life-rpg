@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Прототип RPG звичок</title>
+<meta name="claude:search" content="Клікабельний піксельний прототип мобільного додатка для звичок у стилі RPG. Герой б'є боса виконаними квестами, отримує досвід, монети, скрині та спорядження. На початку людина створює героя, обирає скіли й перші квести, або відкриває готовий приклад. Є шість базових скілів, каталог додаткових, необов'язкове відстеження шкідливих звичок, гардероб, зміна зовнішності героя й улюбленців, налаштування з темою та мовою (українська, англійська), картка для сторіс і форма відгуку для тестерів. Схоже на Habitica.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Виконуй справи в реальному житті, а герой битиме босів, збиратиме скрині й ставатиме сильнішим.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#241838">
+<meta property="og:title" content="Твоє життя як RPG">
+<meta property="og:description" content="Тестова версія. Створи героя, виконуй справи й перемагай босів.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Handjet:wght@700&family=Onest:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="phone">
+    <div id="view"></div>
+    <nav id="nav" aria-label="Розділи"></nav>
+    <div id="over" hidden></div>
+    <div id="toast" role="status"></div>
+  </div>
+  <aside>
+    <h1>Твоє життя як RPG</h1>
+    <p>Виконуй справи в реальному житті, а герой битиме босів, збиратиме скрині й ставатиме сильнішим.</p>
+    <h2>Що спробувати</h2>
+    <ul id="todo"></ul>
+    <button class="ghost px" id="reset" data-a="restart">Почати спочатку</button>
+    <p class="note" id="note"></p>
+  </aside>
+</main>
+<script src="pixel.js"></script>
+<script src="skills.js"></script>
+<script src="lang.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
