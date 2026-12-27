@@ -3,7 +3,14 @@
   const KEY = 'life-rpg-proto-2';
   const DIFF = { easy: ['Легкий', 2, 5], mid: ['Звичайний', 5, 10], hard: ['Важкий', 10, 20] };
   const SLOTS = { head: 'Голова', body: 'Одяг', arm: 'Зброя', shield: 'Друга рука', cape: 'Плащ', pet: 'Улюбленець', bg: 'Місце' };
-  const HP = 50, BOSS_HP = 100;
+  // MISS: скільки HP забирає кожен день без жодного квесту.
+  const HP = 50, MISS = 5, LOW = 15;
+  // Боси йдуть по колу. Після останнього коло починається знову, HP кожного більше на LAP_UP від початкового.
+  // Четверте поле: бос приходить лише до тих, хто сам стежить за такою спокусою.
+  const LAP_UP = .5, BOSSES = [['sofa', 40], ['phone', 80], ['sugar', 120], ['burger', 160], ['owl', 200], ['later', 250], ['smoke', 300, /(^|[^а-яіїєґ])кур(ін|ит|ю)|сигар|цигар|вейп|тютюн|нікотин|smok|cigar|vap(e|ing)|nicotin/i], ['snake', 360, /алког|(^|[^а-яіїєґ])(пиво|вин[оа]([^а-яіїєґ]|$)|горілк|випив)|alcohol|beer|\bwine/i], ['slots', 430, /азарт|казино|(^|[^а-яіїєґ])ставк|покер|gambl|casino|betting|poker/i], ['shadow', 500]];
+  const bossHp = (i, lap) => Math.round(BOSSES[i][1] * (1 + LAP_UP * lap)), bossAt = id => BOSSES.findIndex(b => b[0] === id), bossOpen = i => !BOSSES[i][2] || (badOn() && S.bad.list.some(b => BOSSES[i][2].test(b.name)));
+  const lapNo = () => S.boss.lap || 0, bossCoins = max => Math.round((40 + max / 4) / 5) * 5;
+  const bossNext = () => { let i = bossAt(S.boss.id) + 1, lap = lapNo(); while (i < BOSSES.length && !bossOpen(i)) i++; if (i >= BOSSES.length) { i = 0; lap++; } const hp = bossHp(i, lap); return { id: BOSSES[i][0], hp, max: hp, lap }; };
   // Заморозка рятує серію за пропущений день: одна на старті, далі по одній за кожні FREEZE_DAYS днів серії.
   const FREEZE_DAYS = 7, FREEZE_MAX = 2;
   // Скіл: 1-100 XP це 1 рівень, 101-200 це 2 рівень і так далі. Кожні PART XP дають монети.
@@ -13,17 +20,41 @@
   const GOAL_MAX = 5, GOAL_DAYS = 7, GOAL_COINS = 50;
   // Спокуси: шкідливі звички, вимкнені за замовчуванням. Забирають лише здоров’я.
   const BAD_MAX = 5, CLEAN = { hp: 2, coins: 5 };
-  const BAD = [['Година в соцмережах', 2], ['Сон після опівночі', 2], ['Відкладена важлива справа', 1], ['Імпульсивна покупка', 1], ['Серіал замість справ', 1], ['Куріння', 3]];
-  // price: за монети. Перші три речі дешеві навмисно, щоб новачок швидко купив щось своє. ach: лише за досягнення, ніколи не продається.
+  const BAD = [['Година в соцмережах', 2], ['Сон після опівночі', 2], ['Відкладена важлива справа', 1], ['Імпульсивна покупка', 1], ['Серіал замість справ', 1], ['Куріння', 3], ['Алкоголь', 3], ['Азартні ігри', 3]];
+  // Гілка ачівок: id, попередня, картинка, назва, умова, скільки, лічильник, нагорода (монети або річ, яку не продають).
+  const BRANCHES = { p: 'Шлях', b: 'Битви', m: 'Майстерність', c: 'Колекція' };
+  const NODES = [
+    ['go', '', 'arm:wood', 'Перший крок', 'Виконай перший квест', 1, s => s.total, 10],
+    ['p1', 'go', 'arm:iron', 'Розігрів', 'Виконай 10 квестів', 10, s => s.total, 20], ['p2', 'p1', 'body:robe', 'Тиждень сили', 'Тримай серію 7 днів', 7, s => s.best, 'body:robe'], ['p3', 'p2', 'arm:flame', 'Полум’яний шлях', 'Виконай 60 квестів', 60, s => s.total, 'arm:flame'], ['p4', 'p3', 'shield:sun', 'Залізна звичка', 'Тримай серію 30 днів', 30, s => s.best, 200], ['p5', 'p4', 'cape:pack', 'П’ятсот справ', 'Виконай 500 квестів', 500, s => s.total, 400], ['p6', 'p5', 'head:laurel', 'Сто днів', 'Тримай серію 100 днів', 100, s => s.best, 'head:laurel'],
+    ['b1', 'go', 'boss:sofa', 'Геть із дивана', 'Переможи першого боса', 1, s => s.kills, 'cape:stars'], ['b2', 'b1', 'shield:silver', 'Без пропусків', 'Закрий усі квести за день', 1, s => s.perfect, 'shield:silver'], ['b3', 'b2', 'boss:burger', 'Мисливець', 'Переможи 5 босів', 5, s => s.kills, 100], ['b4', 'b3', 'boss:shadow', 'Світло проти тіні', 'Переможи фінального боса', 1, s => s.boss.lap || 0, 'pet:shade'], ['b5', 'b4', 'boss:owl', 'Друге коло', 'Пройди два кола босів', 2, s => s.boss.lap || 0, 400], ['b6', 'b5', 'boss:snake', 'Гроза босів', 'Переможи 50 босів', 50, s => s.kills, 1000],
+    ['m1', 'go', 'shield:tome', 'Учень', 'Підніми скіл до 3 рівня', 3, s => topSkill(s), 50], ['m2', 'm1', 'head:crown', 'Коронація', 'Досягни 10 рівня', 10, s => level(s.xp).lv, 'head:crown'], ['m3', 'm2', 'pet:dragon', 'Різнобічність', 'Розвивай 3 додаткові скіли', 3, s => Object.keys(s.sk).filter(k => !SK[k].base).length, 'pet:dragon'], ['m4', 'm3', 'bg:peaks', 'Вершина', 'Підніми скіл до 10 рівня', 10, s => topSkill(s), 'bg:peaks'], ['m5', 'm4', 'arm:staff', 'Слово тримаю', 'Досягни 5 своїх цілей', 5, s => Object.values(s.goals).flat().filter(g => g.done).length, 300], ['m6', 'm5', 'arm:master', 'Гармонія', 'Підніми всі базові скіли до 10 рівня', 10, s => Math.min(...Object.keys(SK).filter(k => SK[k].base).map(k => lvOf(s.sk[k] || 0))), 'arm:master'],
+    ['c1', 'go', 'head:straw', 'Обновка', 'Здобудь 3 речі', 3, s => bought(s), 20], ['c2', 'c1', 'body:kimono', 'Модний герой', 'Здобудь 10 речей', 10, s => bought(s), 100], ['c3', 'c2', 'pet:kitten', 'Дружна компанія', 'Збери 4 улюбленців', 4, s => petsOf(s), 150], ['c4', 'c3', 'body:pirate', 'Гардероб', 'Здобудь 25 речей', 25, s => bought(s), 300], ['c5', 'c4', 'pet:penguin', 'Зоопарк', 'Збери 8 улюбленців', 8, s => petsOf(s), 400], ['c6', 'c5', 'bg:vault', 'Легендарний скарб', 'Здобудь легендарну річ', 1, s => s.own.filter(k => rar(item(k)?.price || 0) === 3).length, 'bg:vault'],
+  ].map(([id, from, icon, name, t, n, v, prize]) => ({ id, from, icon, name, t, n, v, prize })), node = id => NODES.find(x => x.id === id);
+  const topSkill = s => Math.max(0, ...Object.values(s.sk).map(lvOf)), bought = s => s.own.filter(k => item(k)?.price > 0).length, petsOf = s => s.own.filter(k => k.startsWith('pet:')).length;
+  // price: за монети. Перші три речі дешеві навмисно, щоб новачок швидко купив щось своє. Рядок замість ціни: ачівка, яка дає річ, вона ніколи не продається.
   const ITEMS = [
-    ['band', 'head', 'Пов’язка мандрівника', 0], ['hood', 'head', 'Каптур розвідника', 80], ['wreath', 'head', 'Вінок зі стрічками', 300], ['helmet', 'head', 'Залізний шолом', 400], ['wizard', 'head', 'Капелюх мага', 520], ['crown', 'head', 'Корона', ['Досягни 10 рівня', 10, s => level(s.xp).lv]],
-    ['linen', 'body', 'Лляна сорочка', 0], ['leather', 'body', 'Шкіряний жилет', 90], ['vyshyvanka', 'body', 'Вишиванка', 500], ['knight', 'body', 'Лицарські лати', 750], ['robe', 'body', 'Мантія мага', ['Тримай серію 7 днів', 7, s => s.streak]],
-    ['wood', 'arm', 'Дерев’яний меч', 0], ['iron', 'arm', 'Залізний меч', 220], ['sabre', 'arm', 'Козацька шабля', 450], ['staff', 'arm', 'Посох вітру', 480], ['flame', 'arm', 'Полум’яний меч', ['Виконай 60 квестів', 60, s => s.total]],
-    ['round', 'shield', 'Дерев’яний щит', 60], ['tome', 'shield', 'Книга знань', 250], ['knight', 'shield', 'Лицарський щит', 420], ['silver', 'shield', 'Срібний щит', ['Закрий усі квести за день', 1, s => s.perfect]],
-    ['red', 'cape', 'Червоний плащ', 350], ['stars', 'cape', 'Зоряний плащ', ['Переможи боса тижня', 1, s => s.kills]],
-    ['chin', 'pet', 'Шиншила', 0], ['slime', 'pet', 'Слизько', 320], ['fox', 'pet', 'Лисеня', 600], ['dragon', 'pet', 'Дракончик', ['Розвивай 3 додаткові скіли', 3, s => Object.keys(s.sk).filter(k => !SK[k].base).length]],
-    ['meadow', 'bg', 'Галявина', 0], ['tavern', 'bg', 'Таверна', 380], ['castle', 'bg', 'Замок уночі', 650], ['peaks', 'bg', 'Снігові вершини', ['Підніми скіл до 10 рівня', 10, s => Math.max(...Object.values(s.sk).map(lvOf))]],
-  ].map(([id, slot, name, how]) => ({ key: slot + ':' + id, id, slot, name, price: Array.isArray(how) ? null : how, ach: Array.isArray(how) ? { t: how[0], n: how[1], v: how[2] } : null }));
+    ['band', 'head', 'Пов’язка мандрівника', 0], ['hood', 'head', 'Каптур розвідника', 80], ['wreath', 'head', 'Вінок зі стрічками', 300], ['helmet', 'head', 'Залізний шолом', 400], ['wizard', 'head', 'Капелюх мага', 520], ['crown', 'head', 'Корона', 'm2'],
+    ['linen', 'body', 'Лляна сорочка', 0], ['leather', 'body', 'Шкіряний жилет', 90], ['vyshyvanka', 'body', 'Вишиванка', 500], ['knight', 'body', 'Лицарські лати', 750], ['robe', 'body', 'Мантія мага', 'p2'],
+    ['wood', 'arm', 'Дерев’яний меч', 0], ['iron', 'arm', 'Залізний меч', 220], ['sabre', 'arm', 'Козацька шабля', 450], ['staff', 'arm', 'Посох вітру', 480], ['flame', 'arm', 'Полум’яний меч', 'p3'],
+    ['round', 'shield', 'Дерев’яний щит', 60], ['tome', 'shield', 'Книга знань', 250], ['knight', 'shield', 'Лицарський щит', 420], ['silver', 'shield', 'Срібний щит', 'b2'],
+    ['red', 'cape', 'Червоний плащ', 350], ['stars', 'cape', 'Зоряний плащ', 'b1'],
+    ['chin', 'pet', 'Шиншила', 0], ['slime', 'pet', 'Слизько', 320], ['fox', 'pet', 'Лисеня', 600], ['dragon', 'pet', 'Дракончик', 'm3'],
+    ['meadow', 'bg', 'Галявина', 0], ['tavern', 'bg', 'Таверна', 380], ['castle', 'bg', 'Замок уночі', 650], ['peaks', 'bg', 'Снігові вершини', 'm4'],
+    // Друга колекція, малюнки в items.js. wear: прикраси для улюбленців, одна купівля на всіх.
+    ['straw', 'head', 'Солом’яний бриль', 60], ['cat', 'head', 'Котячі вушка', 240], ['phones', 'head', 'Навушники', 340], ['pirate', 'head', 'Капелюх пірата', 680], ['viking', 'head', 'Шолом вікінга', 950], ['astro', 'head', 'Шолом космонавта', 2200], ['halo', 'head', 'Німб', 3000], ['blaze', 'head', 'Вогняна корона', 4000],
+    ['stripes', 'body', 'Смугаста футболка', 70], ['hoodie', 'body', 'Худі', 260], ['kimono', 'body', 'Кімоно', 900], ['pirate', 'body', 'Піратський камзол', 1100], ['space', 'body', 'Скафандр', 2400], ['drake', 'body', 'Драконячі лати', 4500],
+    ['pan', 'arm', 'Сковорідка з яєчнею', 140], ['axe', 'arm', 'Сокира вікінга', 620], ['wand', 'arm', 'Зоряна паличка', 780], ['trident', 'arm', 'Золотий тризуб', 1200], ['ice', 'arm', 'Крижаний меч', 1700], ['laser', 'arm', 'Світловий меч', 2800],
+    ['lantern', 'shield', 'Ліхтар', 180], ['pizza', 'shield', 'Щит-піца', 480], ['sun', 'shield', 'Сонячний щит', 1500], ['orb', 'shield', 'Кришталева куля', 2300],
+    ['green', 'cape', 'Лісовий плащ', 160], ['pack', 'cape', 'Похідний рюкзак', 280], ['fly', 'cape', 'Крила метелика', 2000], ['angel', 'cape', 'Крила ангела', 3400], ['drake', 'cape', 'Крила дракона', 5000],
+    ['kitten', 'pet', 'Котик', 240], ['pup', 'pet', 'Цуценя', 280], ['frog', 'pet', 'Жабка', 360], ['owl', 'pet', 'Сова', 520], ['raccoon', 'pet', 'Єнот', 750], ['penguin', 'pet', 'Пінгвін', 880], ['ghost', 'pet', 'Привид', 1400], ['robot', 'pet', 'Робот', 2000], ['unicorn', 'pet', 'Єдиноріг', 3000], ['phoenix', 'pet', 'Фенікс', 5000],
+    ['beach', 'bg', 'Пляж', 450], ['city', 'bg', 'Неонове місто', 1300], ['sea', 'bg', 'Підводний світ', 1900], ['space', 'bg', 'Космос', 3800],
+    ['scarf', 'wear', 'Шарфик', 0], ['bow', 'wear', 'Бантик', 0], ['bell', 'wear', 'Нашийник із дзвіночком', 60], ['party', 'wear', 'Святковий ковпак', 90], ['flowers', 'wear', 'Віночок', 180], ['shades', 'wear', 'Темні окуляри', 260], ['cloak', 'wear', 'Плащик героя', 480], ['tophat', 'wear', 'Циліндр', 650], ['crown', 'wear', 'Маленька корона', 1400], ['sparkle', 'wear', 'Зоряне сяйво', 2600],
+    // Трофеї за останні ачівки, малюнки в bosses.js
+    ['laurel', 'head', 'Рогатий вінець', 'p6'], ['shade', 'pet', 'Приручена Тінь', 'b4'], ['master', 'arm', 'Меч майстра', 'm6'], ['vault', 'bg', 'Скарбниця', 'c6'],
+  ].map(([id, slot, name, how]) => ({ key: slot + ':' + id, id, slot, name, price: typeof how === 'string' ? null : how, ach: typeof how === 'string' ? node(how) : null }));
+  // Рідкість залежить від ціни. Боси дають лише звичайні й рідкісні речі, щоб дорогі лишалися метою.
+  const RARE = ['Звичайна', 'Рідкісна', 'Епічна', 'Легендарна'], DROP = 1000, rar = p => p < 300 ? 0 : p < DROP ? 1 : p < 2500 ? 2 : 3;
+  const shop = slot => ITEMS.filter(i => i.slot === slot).sort((a, b) => (a.price ?? 1e9) - (b.price ?? 1e9));
   const item = k => ITEMS.find(i => i.key === k);
 
   // Скільки XP треба від рівня l до наступного. Старт швидкий, далі крива крутішає: 10 рівень це 600 XP, 20-й 3610, 40-й 24830.
@@ -38,8 +69,8 @@
   // fresh: приклад із 7 рівнем. newborn: чистий старт із першим запуском (intro).
   const fresh = () => ({
     demo: true, intro: null, day: '', first: '', visits: [], fb: { fun: '', on: '', good: '', bad: '', sent: 0 },
-    v: 4, tab: 'today', xp: 312, topLv: 7, hp: 42, coins: 95, streak: 6, freeze: 1, total: 53, perfect: 0, kills: 0, paid: false, sad: false,
-    boss: { id: 'sofa', hp: 22 }, chests: [], bad: { on: false, list: [] },
+    v: 4, tab: 'today', xp: 312, topLv: 7, hp: 42, coins: 95, streak: 6, freeze: 1, total: 53, best: 6, perfect: 0, kills: 0, got: ['go', 'p1', 'm1'], paid: false, sad: false,
+    boss: { id: 'sofa', hp: 22, max: 40, lap: 0 }, chests: [], bad: { on: false, list: [] },
     sk: { health: 735, power: 531, mind: 457, order: 612, social: 348, money: 219, eng: 262 }, gone: {},
     past: [[4, 5], [3, 5], [4, 5], [4, 5], [3, 5], [4, 5]],
     qs: [['Тренування', 'power', 'hard'], ['Англійська, 20 хвилин', 'eng', 'mid'], ['Випити 2 літри води', 'health', 'easy'], ['Прочитати 10 сторінок', 'mind', 'mid'], ['Записати витрати за день', 'money', 'easy']].map(([name, skill, diff], i) => ({ id: i + 1, name, skill, diff, done: false })),
@@ -49,8 +80,8 @@
     goals: { eng: [{ id: 1, t: 'Вивчити 300 слів', done: '2026-12-14', paid: 1 }, { id: 2, t: 'Просто розповісти про себе', done: '', paid: 0 }], power: [{ id: 1, t: '10 віджимань поспіль', done: '', paid: 0 }] }, goalPaid: {},
   });
 
-  const START_BOSS = 40, OWN_MAX = 2, Q_MAX = 5;
-  const newborn = () => ({ ...fresh(), demo: false, intro: { step: 0, skills: [], quests: null }, day: dayKey(), first: dayKey(), visits: [dayKey()], xp: 0, topLv: 1, hp: HP, coins: 0, streak: 0, total: 0, boss: { id: 'sofa', hp: START_BOSS, max: START_BOSS }, sk: Object.fromEntries(Object.keys(SK).filter(k => SK[k].base).map(k => [k, 0])), past: [], qs: [], goals: {}, goalPaid: {} });
+  const OWN_MAX = 2, Q_MAX = 5;
+  const newborn = () => ({ ...fresh(), demo: false, intro: { step: 0, skills: [], quests: null }, day: dayKey(), first: dayKey(), visits: [dayKey()], xp: 0, topLv: 1, hp: HP, coins: 0, streak: 0, best: 0, total: 0, got: [], boss: { id: 'sofa', hp: bossHp(0, 0), max: bossHp(0, 0), lap: 0 }, sk: Object.fromEntries(Object.keys(SK).filter(k => SK[k].base).map(k => [k, 0])), past: [], qs: [], goals: {}, goalPaid: {} });
 
   const $ = s => document.querySelector(s), calm = matchMedia('(prefers-reduced-motion: reduce)');
   const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -59,7 +90,7 @@
 
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
   const still = () => calm.matches || !S.set.motion, petLook = id => S.pets[id] || {};
-  const bossMax = () => S.boss.max || BOSS_HP;
+  const bossMax = () => S.boss.max || 100; // старі збереження без max мали 100
   const doneN = () => S.qs.filter(m => m.done).length;
   const mood = () => { const d = doneN(); return hit || (d && d === S.qs.length) ? 'happy' : S.hp <= 10 || (!d && S.sad) ? 'sad' : 'ok'; };
   const mine = () => Object.keys(S.sk), extra = () => mine().filter(k => !SK[k].base), slv = k => lvOf(S.sk[k]);
@@ -83,7 +114,7 @@
   const choice = (name, list, cur, act, key) => `<div class="choice" role="group" aria-label="${name}">${list.map(([v, n]) => `<button class="px" id="${key}-${v}" data-a="${act}" data-v="${key},${v}" aria-pressed="${cur === v}">${n}</button>`).join('')}</div>`;
   const swatch = (n, list, cur, act, key, order) => `<h3>${n}</h3><div class="sw">${(order || list.map((_, i) => i)).map((i, j) => `<button class="px" id="${key}${i}" data-a="${act}" data-v="${key},${i}" aria-pressed="${cur === i}" aria-label="${n} ${j + 1}" style="background:${list[i]}"></button>`).join('')}</div>`;
   const looks = (list, cur, act, key, art) => `<div class="grid ${list.length > 3 ? 'four' : 'three'}">${list.map(([v, n, show]) => `<button class="tile px" id="${key}-${v}" data-a="${act}" data-v="${key},${v}" aria-pressed="${cur === v}" ${show ? '' : `aria-label="${n}"`}>${pic(art, v)}${show ? `<b>${n}</b>` : ''}</button>`).join('')}</div>`;
-  const NATURAL = { chin: '#a9a6c4', slime: '#4cc98a', fox: '#ef7f35', dragon: '#2fb5b0' };
+  const NATURAL = { chin: '#a9a6c4', slime: '#4cc98a', fox: '#ef7f35', dragon: '#2fb5b0', kitten: '#8389a8', pup: '#f0bf80', frog: '#5cbf4a', owl: '#8a5a3c', raccoon: '#8f8ba3', penguin: '#34406b', ghost: '#e4dcfb', robot: '#a9b8d9', unicorn: '#ff8fc0', phoenix: '#f2542d', shade: '#6a55b8' };
 
   /* Вебдодаток: встановлення на телефон. У рамці Claude цих можливостей немає. */
   const WEB = window.top === window, IOS = /iPhone|iPad/.test(navigator.userAgent), standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -128,6 +159,11 @@
       <div class="foot">${n < 3 ? `<button class="main px" id="nx" data-a="step" data-v="${n + 1}">Далі</button>` : `<button class="main px" id="nx" data-a="begin" ${S.intro.quests.length ? '' : 'disabled'}>${S.intro.quests.length ? 'Почати пригоду' : 'Обери хоча б один'}</button>`}</div>`;
   };
 
+  const ZERO = 'HP на нулі. Виконай квест до кінця дня, інакше всі скіли впадуть на 1 рівень.';
+  // Клітинка дерева: відкрита, наступна або ще невідома
+  const got = id => S.got.includes(id), ready = x => !x.from || got(x.from), prog = x => Math.min(x.v(S), x.n);
+  const cell = x => { const on = got(x.id), next = !on && ready(x); return `<button class="node px ${on ? 'on' : next ? 'next' : 'far'}" id="a-${x.id}" data-a="node" data-v="${x.id}" aria-label="${on || next ? x.name : 'Невідома ачівка'}">${on || next ? pic(...x.icon.split(':')) : '<b>?</b>'}${next ? `<i><u style="width:${prog(x) / x.n * 100}%"></u></i>` : ''}</button>`; };
+
   const VIEW = {
     intro: introView,
     today: () => {
@@ -136,8 +172,8 @@
       <div class="hud"><div class="left"><div class="plate">${S.name ? `<b>${esc(S.name)}</b><small>Рівень ${l.lv}, ${rank(l.lv).toLowerCase()}</small>` : `<b>Рівень ${l.lv}, ${rank(l.lv).toLowerCase()}</b>`}
         <div>${IC.health}${bar(S.hp / HP * 100, '#e8374f', 'Здоров’я')}<span>${S.hp}/${HP}</span></div><div><em>XP</em>${bar(l.cur / l.max * 100, '#ffc93c', 'Досвід')}<span>${l.cur}/${l.max}</span></div></div>${gear}</div>
         <div class="chips"><button class="chip" id="stk" data-a="streak" aria-label="Серія: ${days(S.streak)}. Заморозки: ${S.freeze} з ${FREEZE_MAX}">${FLAME}<b>${S.streak}</b>${SNOW}<b>${S.freeze}</b></button>${chip(COIN, 'Монети:', coins())}</div></div>
-      <div class="foe"><b>${b.name}</b>${bar(S.boss.hp / bossMax() * 100, '#e8374f', `Здоров’я боса: ${S.boss.hp} з ${bossMax()}`)}<span>${S.boss.hp} HP</span></div>
-      <p class="log" aria-live="polite">${log || (S.sad ? 'Герой утомився. Почни з легкого квесту.' : `Кожен квест б’є боса. Лишилось ${S.boss.hp} HP.`)}</p>
+      <button class="foe" id="foe" data-a="bosses" aria-label="Усі боси"><b>${b.name}</b>${bar(S.boss.hp / bossMax() * 100, '#e8374f', `Здоров’я боса: ${S.boss.hp} з ${bossMax()}`)}${lapNo() ? `<small>Коло ${lapNo() + 1}</small>` : ''}</button>
+      <p class="log" aria-live="polite">${log || (S.hp <= 0 ? ZERO : S.hp <= LOW ? `Лишилося ${S.hp} HP. На нулі всі скіли впадуть на 1 рівень.` : S.sad ? 'Герой утомився. Почни з легкого квесту.' : `Кожен квест б’є боса. Лишилось ${S.boss.hp} HP.`)}</p>
       <div class="page">${S.chests.length ? `<button class="chestbar px" id="cb" data-a="chest">${pic('chest', '')}<span><b>${S.chests.length > 1 ? `Скрині: ${S.chests.length}` : 'Скриня чекає'}</b>Відкрий нагороду</span></button>` : ''}
       ${askFb() ? `<button class="ghost px ask" id="fba" data-a="feedback">Як тобі гра? Напиши відгук</button>` : ''}
       <div class="row head"><h2>Квести дня</h2><span class="count">${doneN()} з ${S.qs.length}</span></div>
@@ -162,20 +198,23 @@
       const sel = tryOn && item(tryOn), on = sel && S.eq[sel.slot] === sel.id, own = sel && S.own.includes(sel.key);
       const st = i => S.eq[i.slot] === i.id ? 'Одягнено' : S.own.includes(i.key) ? 'Є в тебе' : i.price ? COIN + i.price : `${IC.lock}${Math.min(i.ach.v(S), i.ach.n)} з ${i.ach.n}`;
       let act = '<p>Торкнись речі, щоб приміряти.</p>';
-      if (sel) act = `<div><b>${sel.name}</b><span>${on ? 'Зараз на герої' : own ? 'Уже у твоєму рюкзаку' : sel.ach ? `${sel.ach.t}. Не продається.` : `У тебе ${coins()} ${plural(S.coins, 'монета', 'монети', 'монет')}`}</span></div>${on ? (['bg', 'body'].includes(sel.slot) ? '' : '<button class="ghost px" id="act" data-a="off">Зняти</button>') : own ? '<button class="main px" id="act" data-a="on">Обрати</button>' : sel.price ? `<button class="main px" id="act" data-a="buy" ${S.coins < sel.price ? 'disabled' : ''}>${S.coins < sel.price ? `Бракує ${sel.price - S.coins}` : `Купити, ${sel.price}`}</button>` : ''}`;
+      if (sel) act = `<div><b>${sel.name}</b><span>${on ? 'Зараз на герої' : own ? 'Уже у твоєму рюкзаку' : sel.ach ? (ready(sel.ach) ? `${sel.ach.t}. Не продається.` : `Спершу відкрий ачівку «${node(sel.ach.from).name}».`) : `${RARE[rar(sel.price)]} річ. У тебе ${coins()} ${plural(S.coins, 'монета', 'монети', 'монет')}`}</span></div>${on ? (['bg', 'body'].includes(sel.slot) ? '' : '<button class="ghost px" id="act" data-a="off">Зняти</button>') : own ? '<button class="main px" id="act" data-a="on">Обрати</button>' : sel.price ? `<button class="main px" id="act" data-a="buy" ${S.coins < sel.price ? 'disabled' : ''}>${S.coins < sel.price ? `Бракує ${sel.price - S.coins}` : `Купити, ${sel.price}`}</button>` : ''}`;
       const P = petLook(S.eq.pet), pets = ITEMS.filter(i => i.slot === 'pet' && S.own.includes(i.key));
       const tabHero = () => `<div class="page bag">${heroForm()}</div>`;
       const tabPet = () => `<div class="page bag"><h3>Хто поруч</h3><div class="grid four">${pets.map(i => `<button class="tile px" id="pw-${i.id}" data-a="petpick" data-v="${i.id}" aria-pressed="${S.eq.pet === i.id}" aria-label="${i.name}">${pic('pet', i.id)}</button>`).join('')}</div>
         ${S.eq.pet ? `<h3>${item('pet:' + S.eq.pet).name}</h3><label for="pn">Ім’я улюбленця</label><input class="px" id="pn" maxlength="16" value="${esc(P.name || '')}" placeholder="Вигадай ім’я" autocomplete="off">
         ${swatch('Колір', [NATURAL[S.eq.pet], ...PETC.slice(1)], P.c || 0, 'petlook', 'c')}
-        <h3>Прикраса</h3>${looks([['none', 'Без прикраси', 1], ['scarf', 'Шарфик', 1], ['bow', 'Бантик', 1]], P.wear || 'none', 'petlook', 'wear', 'wear')}` : '<p class="lead tight">Обери улюбленця, щоб змінити його вигляд.</p>'}
+        <h3>Речі для улюбленця</h3><p class="lead">Купуєш один раз, а носити можуть усі твої улюбленці.</p><div class="grid three">${[{ id: 'none', name: 'Без речі', key: '' }, ...shop('wear')].map(i => `<button class="tile px${i.price ? ` r${rar(i.price)}` : ''}" id="wear-${i.id}" data-a="trywear" data-v="${i.id}" aria-pressed="${sel ? sel.id === i.id : (P.wear || 'none') === i.id}">${pic('wear', i.id)}<b>${i.name}</b>${i.key ? `<span class="st">${(P.wear || 'none') === i.id ? 'Одягнено' : S.own.includes(i.key) ? 'Є в тебе' : COIN + i.price}</span>` : ''}</button>`).join('')}</div>` : '<p class="lead tight">Обери улюбленця, щоб змінити його вигляд.</p>'}
         <button class="ghost px" id="mp" data-a="morepets">Більше улюбленців</button></div>`;
       return `<div class="stage">${sc('hero')}${cap()}</div><div class="hud"><div class="tools">${gear}<button class="gear px" id="shr" data-a="share" aria-label="Поділитися героєм">${IC.share}</button></div><div class="chips">${chip(COIN, 'Монети:', coins())}</div></div>
       <div class="seg">${[['', 'Речі'], ['hero', 'Герой'], ['pet', 'Улюбленець']].map(([k, n]) => `<button id="g-${k}" data-a="style" data-v="${k}" aria-pressed="${style === k}">${n}</button>`).join('')}</div>
-      ${style ? (style === 'hero' ? tabHero() : tabPet())
+      ${style ? (style === 'hero' ? tabHero() : tabPet() + (sel ? `<div class="act">${act}</div>` : ''))
         : `<div class="page bag"><div class="slots">${Object.entries(SLOTS).map(([k, n]) => `<button class="px" id="s-${k}" data-a="slot" data-v="${k}" aria-pressed="${S.slot === k}" aria-label="${n}" title="${n}">${IC[k]}</button>`).join('')}</div><h3>${SLOTS[S.slot]}</h3>
-      <div class="grid">${ITEMS.filter(i => i.slot === S.slot).map(i => `<button class="tile px" id="i-${i.slot}-${i.id}" data-a="try" data-v="${i.key}" aria-pressed="${tryOn ? tryOn === i.key : S.eq[i.slot] === i.id}">${pic(i.slot, i.id)}<b>${i.name}</b><span class="st">${st(i)}</span></button>`).join('')}</div></div><div class="act">${act}</div>`}`;
+      <div class="grid">${shop(S.slot).map(i => `<button class="tile px${i.price ? ` r${rar(i.price)}` : ''}" id="i-${i.slot}-${i.id}" data-a="try" data-v="${i.key}" aria-pressed="${tryOn ? tryOn === i.key : S.eq[i.slot] === i.id}">${pic(i.slot, i.id)}<b>${i.name}</b><span class="st">${st(i)}</span></button>`).join('')}</div></div><div class="act">${act}</div>`}`;
     },
+
+    ach: () => `<div class="page top">${gear}<h2>Ачівки</h2><p class="lead">Відкрито ${S.got.length} з ${NODES.length}. Кожна відкриває наступну. Торкнись клітинки, щоб побачити умову й нагороду.</p>
+      <div class="tree">${cell(NODES[0])}<div class="cols">${Object.entries(BRANCHES).map(([k, n]) => `<div><h3>${n}</h3>${NODES.filter(x => x.id[0] === k && x.from).map(cell).join('')}</div>`).join('')}</div></div></div>`,
 
     card: () => `<div class="page top">${gear}<h2>Картка для сторіс</h2><button class="cardwrap" id="open" data-a="full" aria-label="Відкрити картку на весь екран">${card()}</button>
       <button class="main px" id="shr" data-a="share">${IC.share}Поділитися</button><button class="ghost px" id="svp" data-a="savepic">Зберегти картинку</button>
@@ -226,6 +265,7 @@
 
   /* Вікна */
   const close = t => `<button type="button" class="ghost px" id="mx" data-a="close">${t}</button>`;
+  const prize = x => { const it = item(x.prize); return it ? `<span class="px">${pic(it.slot, it.id)}<b>${it.name}</b></span>` : `<span class="px">${COIN}<b>${x.prize}</b></span>`; };
   const SHEET = {
     feedback: () => `<div class="row"><h2>Твій відгук</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div>
       <h3>Наскільки цікаво грати?</h3>${choice('Наскільки цікаво грати?', ['1', '2', '3', '4', '5'].map(n => [n, n]), S.fb.fun, 'fb', 'fun')}
@@ -235,7 +275,12 @@
       <p class="lead tight">До відгуку додамо твій рівень, кількість днів і квестів, тип пристрою та розмір екрана. Надішли його тому, хто дав тобі посилання.</p>
       <button class="main px" id="nx" data-a="sendfb">Надіслати відгук</button><button class="ghost px" id="fcopy" data-a="copyfb">Скопіювати текст</button>`,
     restart: () => `<h2>Почати спочатку?</h2><p>${S.demo ? 'Зміни в прикладі зникнуть.' : 'Усі рівні, речі, квести й вигляд героя зникнуть. Повернути їх не вийде без коду збереження.'}</p><button class="ghost px red" id="ry" data-a="reset">Стерти й почати з 1 рівня</button><button class="ghost px" id="rd" data-a="demo">Відкрити приклад із 7 рівнем</button>${close('Скасувати')}`,
-    morning: ({ d, n, text, won, used }) => `<div class="pic">${sc('pic')}</div><h2>Новий день</h2><p>${text}</p><div class="loot"><span class="px">${IC.check}<b>Минулого разу: ${d} з ${n}</b></span><span class="px">${FLAME}<b>Серія: ${days(S.streak)}</b></span>${used || won ? `<span class="px">${SNOW}<b>${used ? `Заморозок лишилося: ${S.freeze}` : '+1 заморозка'}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">До квестів</button>`,
+    bosses: () => { const now = bossAt(S.boss.id), hid = BOSSES.some((_, i) => i !== now && !bossOpen(i)); return `<div class="row"><h2>Коло ${lapNo() + 1}</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><p>Переможеш останнього, і боси підуть по колу знову. Щокола HP кожного більше на ${LAP_UP * 100}% від початкового.</p>
+      <div class="grid three foes">${BOSSES.map(([id], i) => { const open = i === now || bossOpen(i); return `<div class="tile px ${i === now ? 'now' : i < now ? 'beat' : ''} ${open ? '' : 'off'}">${pic('boss', id)}<b>${BOSS[id].name}</b><span class="st">${i === now ? `${S.boss.hp} з ${bossMax()} HP` : !open ? 'За вибором' : i < now ? 'Переможено' : `${bossHp(i, lapNo())} HP`}</span></div>`; }).join('')}</div>
+      ${hid ? '<p class="lead">Боси «за вибором» приходять лише до тих, хто додав куріння, алкоголь чи азартні ігри у свої спокуси.</p><button class="ghost px" id="bset2" data-a="bad">Налаштувати спокуси</button>' : ''}`; },
+    node: ({ id }) => { const x = node(id), on = got(id); if (!on && !ready(x)) return `<h2>Невідома ачівка</h2><p>${ready(node(x.from)) ? `Спершу відкрий ачівку «${node(x.from).name}».` : 'Спершу відкрий попередні ачівки цієї гілки.'}</p>${close('Закрити')}`; return `<div class="pic glow">${pic(...x.icon.split(':'))}</div><h2>${x.name}</h2><p>${x.t}</p>${on ? '' : `<div class="row"><b>${prog(x)} з ${x.n}</b></div>${bar(prog(x) / x.n * 100, '#ffc93c', `${prog(x)} з ${x.n}`)}`}<h3>${on ? 'Нагороду отримано' : 'Нагорода'}</h3><div class="loot">${prize(x)}</div>${close('Закрити')}`; },
+    ach: ({ ids }) => { const x = node(ids[0]), it = item(x.prize); return ids.length > 1 ? `<h2>Нові ачівки: ${ids.length}</h2><p>Нагороди вже в тебе.</p><div class="loot">${ids.map(i => `<span class="px">${pic(...node(i).icon.split(':'))}<b>${node(i).name}</b></span>`).join('')}</div><button class="main px" id="nx" data-a="tree">Подивитися дерево</button>${close('Закрити')}` : `<div class="pic glow">${pic(...x.icon.split(':'))}</div><h2>${x.name}</h2><p>${x.t}: зроблено!${it ? ' Цю річ не можна купити, лише заслужити.' : ''}</p><div class="loot">${prize(x)}</div>${it ? `<button class="main px" id="nx" data-a="wearnow" data-v="${it.key}">Обрати зараз</button>${close('Покласти в рюкзак')}` : '<button class="main px" id="nx" data-a="close">Забрати</button>'}`; },
+    morning: ({ d, n, text, won, used, fell }) => fell ? `<div class="pic">${sc('pic')}</div><h2>Герой упав</h2><p>${text}</p>${fell.length ? `<ul class="fell">${fell.map(([k, a, b]) => `<li class="px">${badge(k)}<div><b>${SK[k].name}</b><span>${a}<i></i>${b}</span></div></li>`).join('')}</ul>` : ''}<p class="lead">Хворієш чи їдеш у відпустку? Увімкни режим відпочинку в налаштуваннях: HP, серія й рівні не зміняться.</p><button class="main px" id="nx" data-a="close">До квестів</button><button class="ghost px" id="fst" data-a="settings">Відкрити налаштування</button>` : `<div class="pic">${sc('pic')}</div><h2>Новий день</h2><p>${text}</p><div class="loot"><span class="px">${IC.check}<b>Минулого разу: ${d} з ${n}</b></span><span class="px">${FLAME}<b>Серія: ${days(S.streak)}</b></span>${used || won ? `<span class="px">${SNOW}<b>${used ? `Заморозок лишилося: ${S.freeze}` : '+1 заморозка'}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">До квестів</button>`,
     pic: ({ url }) => `<div class="row"><h2>Картинка героя</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><img class="shotimg" src="${url}" alt="Герой і рівні скілів">
       <p class="lead tight">Завантаж картинку або скопіюй її та встав у чат чи допис. На телефоні її можна також затиснути пальцем.</p>
       <button class="main px" id="nx" data-a="download">Завантажити</button>${window.ClipboardItem && navigator.clipboard?.write ? '<button class="ghost px" id="cpp" data-a="copypic">Скопіювати картинку</button>' : ''}`,
@@ -248,7 +293,7 @@
       <h3>Вигляд</h3><b class="lab">Тема</b>${choice('Тема', [['auto', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']], S.set.theme, 'set', 'theme')}
       <b class="lab">Мова</b>${choice('Мова', [['uk', 'Українська'], ['en', 'English']], S.set.lang, 'set', 'lang')}
       ${flip('motion', 'Анімації', 'Рух героя, удари й смуги')}
-      <h3>Гра</h3>${flip('sound', 'Звуки', 'Удари, монети й нові рівні')}${flip('rest', 'Режим відпочинку', 'Серія не згорить, поки ти у відпустці чи хворієш')}
+      <h3>Гра</h3>${flip('sound', 'Звуки', 'Удари, монети й нові рівні')}${flip('rest', 'Режим відпочинку', 'Серія, HP і рівні збережуться, поки ти у відпустці чи хворієш')}
       <button class="flip px" id="sbad" data-a="bad"><span><b>Спокуси</b>${badOn() ? `Увімкнено, у списку ${S.bad.list.length}` : 'Вимкнено'}</span><em>Налаштувати</em></button>
       <h3>Нагадування</h3>${flip('remind', 'Щоденне нагадування', 'Якщо лишилися незакриті квести')}
       ${S.set.remind ? `<div class="flip px still"><label for="rt">Час нагадування</label><input type="time" id="rt" value="${esc(S.set.time)}" required></div>` : ''}<p class="lead tight">У тестовій версії сповіщення не приходять, вибір лише зберігається.</p>
@@ -258,7 +303,7 @@
       <h3>З’явиться в додатку</h3><ul class="soon">${['Акаунт і синхронізація', 'Підписка', 'Приватність', 'Допомога'].map(x => `<li>${IC.lock}${x}</li>`).join('')}</ul>`,
     bad: () => {
       const l = S.bad.list, left = BAD.filter(([n]) => !l.some(b => b.name === n));
-      return `<h2>Спокуси</h2><p>Відмічай зриви чесно. Герой втратить трохи здоров’я, але не досвід, монети чи серію. День без зривів із хоча б одним квестом дає +${CLEAN.hp} HP і ${CLEAN.coins} монет.</p>
+      return `<h2>Спокуси</h2><p>Відмічай зриви чесно. Герой втратить трохи здоров’я. Якщо HP лишиться на нулі до кінця дня, усі скіли впадуть на 1 рівень. День без зривів із хоча б одним квестом дає +${CLEAN.hp} HP і ${CLEAN.coins} монет.</p>
       ${l.length ? `<h3>Твій список, ${l.length} з ${BAD_MAX}</h3><ul class="badlist">${l.map(b => `<li class="px"><b>${esc(b.name)}</b><button class="more" id="bd${b.id}" data-a="baddel" data-v="${b.id}" aria-label="Прибрати: ${esc(b.name)}">${IC.cross}</button><div role="group" aria-label="Скільки HP забирає">${[1, 2, 3].map(h => `<button class="px" id="bh${b.id}-${h}" data-a="badhp" data-v="${b.id},${h}" aria-pressed="${b.hp === h}">−${h} HP</button>`).join('')}</div></li>`).join('')}</ul>` : ''}
       ${l.length < BAD_MAX ? `<h3>Додати</h3><div class="chipset">${left.map(([n]) => `<button class="px" id="bi${BAD.findIndex(x => x[0] === n)}" data-a="badadd" data-v="${BAD.findIndex(x => x[0] === n)}">${IC.plus}${n}</button>`).join('')}</div>
       <form id="bf"><label for="bn">Своя спокуса</label><div class="inline"><input class="px" id="bn" required maxlength="40" placeholder="Кава після 18:00" autocomplete="off"><button class="ghost px" id="bs">Додати</button></div></form>` : '<p class="lead">П’ять спокус це максимум. Так список лишається коротким.</p>'}
@@ -270,10 +315,9 @@
       <button class="main px" id="ms">${m.id ? 'Зберегти' : 'Додати квест'}</button>${m.id ? `<button type="button" class="ghost px" id="md" data-a="del" data-v="${m.id}">Видалити квест</button>` : ''}${close('Закрити')}</form>`,
     end: () => {
       const d = doneN(), n = S.qs.length, xp = S.qs.filter(m => m.done).reduce((a, m) => a + DIFF[m.diff][1], 0), days = x => `${x} ${plural(x, 'дня', 'днів', 'днів')}`;
-      return `<div class="pic">${sc('pic')}</div><h2>${d ? `Виконано ${d} з ${n}` : 'Сьогодні без квестів'}</h2><p>${d ? `+${xp} XP. Серія зросте до ${days(S.streak + 1)}. Для неї вистачає одного квесту.${badOn() ? (slips() ? ` Зривів сьогодні: ${slips()}.` : ` День без зривів: ще +${CLEAN.hp} HP і ${CLEAN.coins} монет.`) : ''}` : S.set.rest ? 'Режим відпочинку ввімкнено: серія і здоров’я збережуться.' : S.freeze ? `Спрацює заморозка: серія з ${days(S.streak)} і здоров’я збережуться.` : 'Герой втратить 15 здоров’я, а серія почнеться заново. Рівень, монети й речі лишаються.'}</p><button class="main px" id="nx" data-a="next">Почати новий день</button>${close('Ще не все')}`;
+      return `<div class="pic">${sc('pic')}</div><h2>${d ? `Виконано ${d} з ${n}` : 'Сьогодні без квестів'}</h2><p>${d ? `+${xp} XP. Серія зросте до ${days(S.streak + 1)}. Для неї вистачає одного квесту.${badOn() ? (slips() ? ` Зривів сьогодні: ${slips()}.` : ` День без зривів: ще +${CLEAN.hp} HP і ${CLEAN.coins} монет.`) : ''}` : S.set.rest ? 'Режим відпочинку ввімкнено: серія і здоров’я збережуться.' : S.freeze ? `Спрацює заморозка: серія з ${days(S.streak)} і здоров’я збережуться.` : `Герой втратить ${MISS} HP, а серія почнеться заново. Рівень, монети й речі лишаються.`}</p>${!S.set.rest && (S.hp <= 0 || (!d && !S.freeze && S.hp <= MISS)) ? '<p>HP буде на нулі: усі скіли впадуть на 1 рівень.</p>' : ''}<button class="main px" id="nx" data-a="next">Почати новий день</button>${close('Ще не все')}`;
     },
     chest: ({ c, open }) => `<div class="pic glow">${pic('chest', open ? 1 : '')}</div><h2>${open ? 'Твоя здобич' : c.why}</h2>${open ? `<div class="loot"><span class="px">${COIN}<b>${c.coins}</b></span>${c.item ? `<span class="px">${pic(...c.item.split(':'))}<b>${item(c.item).name}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">Забрати</button>` : `<p>Усередині монети${c.boss ? ' і випадкова річ' : ''}.</p><button class="main px" id="nx" data-a="openchest">Відкрити скриню</button>${close('Пізніше')}`}`,
-    gift: ({ key }) => { const i = item(key); return `<div class="pic glow">${pic(i.slot, i.id)}</div><h2>${i.name}</h2><p>${i.ach.t}: зроблено! Цю річ не можна купити, лише заслужити.</p><button class="main px" id="nx" data-a="wearnow" data-v="${key}">Обрати зараз</button>${close('Покласти в рюкзак')}`; },
     skill: ({ id: k, pick }) => {
       const s = SK[k], has = S.sk[k] != null, l = has ? slv(k) : 0;
       return `<div class="skh">${badge(k)}<div><h2>${s.name}</h2><p>${s.desc}</p></div></div>${has ? `<div class="row"><b>Рівень ${l}</b><span>${inLv(S.sk[k])} зі ${LV} XP</span></div>${skbar(k)}<p class="lead tight">Кожна поділка в ${PART} XP приносить ${PART_COINS} монет.</p>` : ''}
@@ -296,13 +340,14 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const out = { ...f, tab: 'today', name: str(raw.name, 16), paid: !!raw.paid, sad: !!raw.sad, sk: { ...f.sk, ...skills(raw.sk) }, gone: skills(raw.gone), day: date(raw.day, f.day), first: date(raw.first, f.first), visits: (raw.visits || []).filter(x => date(x)), fb: { ...f.fb, sent: num(raw.fb?.sent, 0, 999) }, set: S.set };
     out.coins = Number.isFinite(raw.coins) ? Math.max(-1e4, Math.min(1e6, Math.round(raw.coins))) : f.coins; out.freeze = num(raw.freeze, f.freeze, FREEZE_MAX);
     for (const k of ['xp', 'topLv', 'streak', 'total', 'perfect', 'kills']) out[k] = num(raw[k], f[k]);
-    out.hp = Math.max(1, num(raw.hp, HP, HP)); out.boss = { id: pick(raw.boss?.id, Object.keys(BOSS), 'sofa'), hp: Math.max(1, num(raw.boss?.hp, BOSS_HP, BOSS_HP)), max: num(raw.boss?.max, 0, BOSS_HP) || undefined };
+    out.hp = num(raw.hp, HP, HP); out.best = Math.max(out.streak, num(raw.best, 0)); out.got = NODES.map(x => x.id).filter(x => (raw.got || []).includes(x));
+    { const id = pick(raw.boss?.id, BOSSES.map(b => b[0]), 'sofa'), lap = num(raw.boss?.lap, 0, 999), max = num(raw.boss?.max, 0, Math.max(100, bossHp(bossAt(id), lap))) || 100; out.boss = { id, max, lap, hp: Math.max(1, num(raw.boss?.hp, max, max)) }; }
     out.qs = (raw.qs || []).filter(q => out.sk[q.skill] != null && DIFF[q.diff]).map((q, i) => ({ id: i + 1, name: str(q.name, 40), skill: q.skill, diff: q.diff, done: !!q.done, heal: num(q.heal, 0, 1) }));
     out.bad = { on: !!raw.bad?.on, list: (raw.bad?.list || []).slice(0, BAD_MAX).map((b, i) => ({ id: i + 1, name: str(b.name, 40), hp: num(b.hp, 1, 3) || 1, lost: (b.lost || []).map(x => num(x, 0, 3)) })) };
-    out.past = (raw.past || []).slice(-6).map(p => [num(p[0], 0), num(p[1], 0)]); out.own = [...new Set([...f.own, ...(raw.own || []).filter(item)])]; out.chests = (raw.chests || []).map(c => ({ why: str(c.why, 60).replace(/[<>&"]/g, ''), coins: num(c.coins, 20, 200), item: item(c.item) ? c.item : undefined, boss: c.boss ? 1 : 0 }));
+    out.past = (raw.past || []).slice(-6).map(p => [num(p[0], 0), num(p[1], 0)]); out.own = [...new Set([...f.own, ...(raw.own || []).filter(item)])]; out.chests = (raw.chests || []).map(c => ({ why: str(c.why, 60).replace(/[<>&"]/g, ''), coins: num(c.coins, 20, 1000), item: item(c.item) ? c.item : undefined, boss: c.boss ? 1 : 0 }));
     out.eq = Object.fromEntries(Object.entries(raw.eq || {}).filter(([slot, id]) => out.own.includes(slot + ':' + id))); out.eq.bg ??= 'meadow'; out.eq.body ??= 'linen';
-    out.look = { sex: pick(L.sex, ['m', 'f'], 'm'), hair: pick(L.hair, Object.keys(HAIR), 'short'), beard: pick(L.beard, Object.keys(BEARDS), 'none'), skin: num(L.skin, 0, SKIN.length - 1), color: num(L.color, 0, HAIRC.length - 1), eyes: num(L.eyes, 0, EYES.length - 1) };
-    out.pets = Object.fromEntries(Object.entries(raw.pets || {}).filter(([k]) => PETS[k]).map(([k, p]) => [k, { name: str(p.name, 16), c: num(p.c, 0, PETC.length - 1), wear: pick(p.wear, ['none', 'scarf', 'bow'], 'none') }]));
+    out.look = { sex: pick(L.sex, ['m', 'f'], 'm'), hair: pick(L.hair, Object.keys(HAIR), 'short'), beard: pick(L.beard, Object.keys(BEARDS), 'none'), skin: num(L.skin, 0, SKIN.length - 1), color: num(L.color, 0, HAIRC.length - 1), eyes: num(L.eyes, 0, EYES.length - 1) }; delete out.eq.wear;
+    out.pets = Object.fromEntries(Object.entries(raw.pets || {}).filter(([k]) => PETS[k]).map(([k, p]) => [k, { name: str(p.name, 16), c: num(p.c, 0, PETC.length - 1), wear: out.own.includes('wear:' + p.wear) ? p.wear : 'none' }]));
     out.card = { title: str(raw.card?.title, 30), pick: (raw.card?.pick || []).filter(k => out.sk[k] != null).slice(0, 6), lv: Object.fromEntries(Object.entries(raw.card?.lv || {}).filter(([k]) => SK[k]).map(([k, x]) => [k, num(x, 0, 10)])) };
     out.goals = Object.fromEntries(Object.entries(raw.goals || {}).filter(([k, x]) => SK[k] && Array.isArray(x)).map(([k, x]) => { let n = 0; return [k, x.slice(0, 200).map((g, i) => ({ id: i + 1, t: str(g?.t, 60).trim(), done: date(g?.done, ''), paid: g?.paid ? 1 : 0 })).filter(g => g.t && (g.done || n++ < GOAL_MAX))]; }));
     out.goalPaid = Object.fromEntries(Object.entries(raw.goalPaid || {}).filter(([k, d]) => SK[k] && date(d)));
@@ -313,8 +358,8 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
 
   /* Полотна */
   function opts(k) {
-    const sel = tryOn && item(tryOn), eq = k === 'hero' && sel ? { ...S.eq, [sel.slot]: sel.id } : S.eq, d = doneN();
-    return { bg: eq.bg, pet: eq.pet, eq, look: S.look, petLook: petLook(eq.pet), mood: k === 'card' || (k === 'hero' && sel) ? 'happy' : k === 'pic' ? ((sheet?.k === 'morning' ? sheet.d : d) ? 'happy' : 'sad') : mood(), boss: k === 'home' ? S.boss.id : null, hit: k === 'home' ? hit : 0, ground: k === 'card' ? 85 : 0 };
+    const sel = tryOn && item(tryOn), worn = sel?.slot === 'wear', eq = k === 'hero' && sel && !worn ? { ...S.eq, [sel.slot]: sel.id } : S.eq, d = doneN();
+    return { bg: eq.bg, pet: eq.pet, eq, look: S.look, petLook: k === 'hero' && worn ? { ...petLook(eq.pet), wear: sel.id } : petLook(eq.pet), mood: k === 'card' || (k === 'hero' && sel) ? 'happy' : k === 'pic' ? ((sheet?.k === 'morning' ? sheet.d && !sheet.fell : d) ? 'happy' : 'sad') : mood(), boss: k === 'home' ? S.boss.id : null, hit: k === 'home' ? hit : 0, ground: k === 'card' ? 85 : 0 };
   }
   const frame = () => document.querySelectorAll('[data-sc]').forEach(c => paint(c, opts(c.dataset.sc), still() ? 0 : T));
   const cards = () => document.querySelectorAll('[data-story]').forEach(story);
@@ -327,9 +372,9 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
       const [slot, id] = c.dataset.art.split(',');
       const put = (w, h, src, x, y) => { c.width = w; c.height = h; c.getContext('2d').drawImage(src, x, y); };
       if (slot === 'hair' || slot === 'beard') put(30, 30, hero({}, { ...S.look, [slot]: id }), -7, -1);
-      else if (slot === 'wear') put(24, 22, pet(S.eq.pet, true, { ...petLook(S.eq.pet), wear: id }), -1, -2);
+      else if (slot === 'wear') put(24, 22, pet(S.eq.pet || 'chin', true, { ...petLook(S.eq.pet || 'chin'), wear: id }), -1, -2);
       else icon(c, slot, slot === 'chest' ? !!id : id, slot === 'pet' ? petLook(id) : { sex: S.look.sex });
-      const big = c.closest('.glow'), max = big ? 132 : c.closest('.chestbar') ? 48 : c.closest('.loot') ? 48 : c.closest('.four') ? 62 : 78, k = Math.max(1, Math.min(big ? 5 : 4, Math.floor(max / Math.max(c.width, c.height)) || 1));
+      const big = c.closest('.glow'), max = big ? 132 : c.closest('.chestbar') ? 48 : c.closest('.loot') ? 48 : c.closest('.node') ? 56 : c.closest('.four') ? 62 : 78, k = Math.max(1, Math.min(big ? 5 : 4, (Math.max(c.width, c.height) > 39 ? Math.floor(max / Math.max(c.width, c.height) * 2) / 2 : Math.floor(max / Math.max(c.width, c.height))) || 1));
       c.style.width = c.width * k + 'px';
     });
     frame();
@@ -341,7 +386,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const tab = S.intro ? 'intro' : S.tab, bagY = keep ? $('.bag')?.scrollTop : 0;
     const f = document.activeElement?.id, old = $('.scroller'), y = keep && old ? old.scrollTop : 0, sy = keep ? $('.sheet')?.scrollTop : 0;
     $('#view').innerHTML = `<div class="scroller v-${tab}">${VIEW[tab]()}</div>`; $('#nav').hidden = !!S.intro; $('.scroller').scrollTop = y; if (bagY && $('.bag')) $('.bag').scrollTop = bagY;
-    $('#nav').innerHTML = [['today', 'Квести', 'quest'], ['skills', 'Скіли', 'skills'], ['hero', 'Герой', 'hero'], ['card', 'Картка', 'card']].map(([k, n, i]) => `<button id="n-${k}" data-a="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${IC[i]}${n}</button>`).join('');
+    $('#nav').innerHTML = [['today', 'Квести', 'quest'], ['skills', 'Скіли', 'skills'], ['hero', 'Герой', 'hero'], ['ach', 'Ачівки', 'cup'], ['card', 'Картка', 'card']].map(([k, n, i]) => `<button id="n-${k}" data-a="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${IC[i]}${n}</button>`).join('');
     const o = $('#over'), open = sheet || full;
     o.hidden = !open; o.className = full ? 'full' : '';
     o.innerHTML = full ? `<button id="fx" data-a="unfull" aria-label="Закрити картку">${card()}</button>` : sheet ? `<div class="sheet ${sheet.shown ? '' : 'in'}" role="dialog" aria-modal="true" aria-label="Вікно">${SHEET[sheet.k](sheet)}</div>` : '';
@@ -374,12 +419,14 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const lv = level(S.xp).lv;
     if (S.topLv < lv) beep('level');
     while (S.topLv < lv) S.chests.push({ why: `Рівень ${++S.topLv}!`, coins: 50 });
-    for (const i of ITEMS) if (i.ach && !S.own.includes(i.key) && i.ach.v(S) >= i.ach.n) { S.own.push(i.key); gifts.push({ k: 'gift', key: i.key }); }
+    S.best = Math.max(S.best, S.streak); const ids = [];
+    for (const x of NODES) if (!got(x.id) && ready(x) && x.v(S) >= x.n) { S.got.push(x.id); ids.push(x.id); if (typeof x.prize === 'number') S.coins += x.prize; else if (!S.own.includes(x.prize)) S.own.push(x.prize); }
+    if (ids.length) gifts.push({ k: 'ach', ids });
   }
   const float = (t, cls = '') => { const e = document.createElement('span'); e.className = `dmg ${cls}`; e.textContent = t; $('.stage')?.append(e); };
   function slip(id) {
-    const b = S.bad.list.find(x => x.id === id), loss = Math.min(b.hp, S.hp - 1);
-    b.lost.push(loss); S.hp -= loss; log = loss ? `${b.name}: −${loss} HP. Чесно відмічено.` : 'Здоров’я вже на мінімумі. Квести його відновлять.';
+    const b = S.bad.list.find(x => x.id === id), loss = Math.min(b.hp, S.hp);
+    b.lost.push(loss); S.hp -= loss; log = S.hp <= 0 ? ZERO : `${b.name}: −${loss} HP. Чесно відмічено.`;
     beep('slip'); draw(); if (loss) float(`−${loss}`, 'hurt');
   }
   function addBad(name, hp) {
@@ -398,21 +445,21 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     // Та сама ціль дає скриню лише раз, навіть якщо зняти й знову поставити галочку
     const pay = !g.paid && (!S.goalPaid[k] || daysFrom(S.goalPaid[k], today) >= GOAL_DAYS); g.done = today;
     if (pay) { g.paid = 1; S.goalPaid[k] = today; S.chests.push({ why: 'Ціль досягнуто!', coins: GOAL_COINS }); }
-    beep('level'); draw(); toast(pay ? 'Ціль досягнуто! Скриня чекає в квестах' : 'Ціль досягнуто!');
+    rewards(); beep('level'); draw(); toast(pay ? 'Ціль досягнуто! Скриня чекає в квестах' : 'Ціль досягнуто!');
   }
   function tick(id) {
     const m = S.qs.find(x => x.id === id), [, xp, co] = DIFF[m.diff], k = m.done ? -1 : 1, was = slv(m.skill), parts = Math.floor(S.sk[m.skill] / PART);
     m.done = !m.done; S.xp = Math.max(0, S.xp + k * xp); S.coins += k * co; S.sk[m.skill] = Math.max(0, S.sk[m.skill] + k * xp); S.total += k;
     const got = Math.floor(S.sk[m.skill] / PART) - parts; S.coins += got * PART_COINS; // після скасування баланс може стати від’ємним: витрачене не з’являється знову
-    if (k > 0) { m.heal = Math.min(1, HP - S.hp); S.hp += m.heal; } else S.hp = Math.max(1, S.hp - (m.heal || 0));
+    if (k > 0) { m.heal = Math.min(1, HP - S.hp); S.hp += m.heal; } else S.hp = Math.max(0, S.hp - (m.heal || 0));
     S.boss.hp = Math.min(bossMax(), S.boss.hp - k * xp);
     if (k < 0) { log = S.coins < 0 ? 'Удар скасовано. Ці монети вже витрачено, тож баланс нижче нуля.' : 'Удар скасовано.'; draw(); return; }
     S.tried.tick = 1; S.sad = false; hit = 5; beep('hit'); log = `Удар на ${xp}! ${SK[m.skill].name}: +${xp} XP.${got > 0 ? ` Поділка скіла: +${PART_COINS} монет.` : ''}`;
     if (slv(m.skill) > was) toast(`${SK[m.skill].name}: рівень ${slv(m.skill)}`);
     if (S.boss.hp <= 0) {
-      const pool = ITEMS.filter(i => i.price && !S.own.includes(i.key)), it = pool[Math.floor(Math.random() * pool.length)];
-      S.chests.push({ why: `${BOSS[S.boss.id].name}: перемога!`, coins: 100, item: it?.key, boss: 1 }); S.kills++;
-      S.boss = { id: S.boss.id === 'sofa' ? 'phone' : 'sofa', hp: BOSS_HP }; log = `Боса здолано! Наступний: ${BOSS[S.boss.id].name}.`;
+      const pool = ITEMS.filter(i => i.price && i.price < DROP && !S.own.includes(i.key)), it = pool[Math.floor(Math.random() * pool.length)];
+      S.chests.push({ why: `${BOSS[S.boss.id].name}: перемога!`, coins: bossCoins(bossMax()), item: it?.key, boss: 1 }); S.kills++;
+      const lap = lapNo(); S.boss = bossNext(); log = S.boss.lap > lap ? `Усіх босів здолано! Починається коло ${S.boss.lap + 1}, HP босів більше.` : `Боса здолано! Наступний: ${BOSS[S.boss.id].name}.`;
     }
     if (S.qs.length > 2 && S.qs.every(x => x.done) && !S.paid) { S.paid = true; S.perfect++; S.chests.push({ why: 'Усі квести закрито!', coins: 20 }); }
     rewards(); draw();
@@ -420,20 +467,26 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     clearTimeout(timer); timer = setTimeout(() => { if (!sheet && S.tab === 'today' && !full) pop(true); }, 1100);
   }
 
-  // Закрити день. gap: скільки діб минуло; пропущені дні забирають здоров’я й серію лише один раз.
+  // Герой упав: кожен скіл втрачає 1 рівень (100 XP, не нижче нуля), HP знову повне. Рівень героя, монети й речі лишаються.
+  function fall() {
+    const lost = mine().filter(k => S.sk[k] > 0).map(k => { const a = slv(k); S.sk[k] = Math.max(0, S.sk[k] - LV); return [k, a, slv(k)]; });
+    S.hp = HP; log = lost.length ? 'HP впало до нуля, і всі скіли втратили 1 рівень. Рівень героя, монети й речі лишилися.' : 'HP впало до нуля. Герой відпочив і починає знову.'; return lost;
+  }
+  // Закрити день. gap: скільки діб минуло; кожен пропущений день забирає MISS здоров’я, серія згорає.
   function closeDay(gap) {
-    const d = doneN(), n = S.qs.length, rest = S.set.rest, missed = gap - (d ? 1 : 0), clean = d && badOn() && !slips(); let won = false, used = false;
+    const d = doneN(), n = S.qs.length, rest = S.set.rest, missed = gap - (d ? 1 : 0), clean = d && badOn() && !slips(), dead = !rest && S.hp <= 0; let won = false, used = false, fell = null;
     if (d || !rest) S.past.push([d, n]); if (!rest) for (let i = 1; i < Math.min(gap, 7); i++) S.past.push([0, n]); S.past = S.past.slice(-6);
     if (d) { S.streak++; S.hp = Math.min(HP, S.hp + 2 + (clean ? CLEAN.hp : 0)); if (clean) S.coins += CLEAN.coins; if (S.streak % FREEZE_DAYS === 0 && S.freeze < FREEZE_MAX) { S.freeze++; won = true; } log = clean ? `День без зривів: +${CLEAN.hp} HP і ${CLEAN.coins} монет.` : 'Герой відпочив і готовий до справ.'; }
     rewards();
     if (missed > 0) {
       if (rest) log = 'Режим відпочинку: серію і здоров’я збережено.';
       else if (S.freeze >= missed) { S.freeze -= missed; used = true; log = 'Заморозка врятувала серію.'; }
-      else { S.streak = 0; S.hp -= 15; log = 'Герой утомився, але все здобуте з ним.'; if (S.hp <= 0) { S.hp = 25; log = 'Герой відлежався в таверні й повертається.'; } }
+      else { const lost = MISS * missed; S.streak = 0; S.hp -= lost; log = missed > 1 ? `Пропущено днів: ${missed}. Герой втратив ${lost} HP.` : `Без квестів герой втратив ${lost} HP.`; }
     }
+    if (dead || (!rest && S.hp <= 0)) fell = fall(); // навіть довга перерва коштує лише одного падіння
     S.sad = missed > 0 && !rest; S.paid = false; S.qs.forEach(m => m.done = false); S.bad.list.forEach(b => b.lost = []);
     const text = log; if (won && missed <= 0) log = `Серія ${S.streak} днів: +1 заморозка в запас.`;
-    return { d, n, text, won, used };
+    return { d, n, text, won, used, fell };
   }
   // Справжня гра: перевірити, чи настала нова доба
   function roll() {
@@ -469,9 +522,10 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     edit: v => show({ k: 'edit', m: S.qs.find(m => m.id === +v) || { id: 0, name: '', skill: 'health', diff: 'mid' } }),
     del: v => { S.qs = S.qs.filter(m => m.id !== +v); sheet = null; draw(); toast('Квест видалено'); },
     goalidea: v => addGoal(sheet.id, SK[sheet.id].path[v]), goal: v => checkGoal(sheet.id, +v), goaldel: v => { S.goals[sheet.id] = goalsOf(sheet.id).filter(g => g.id !== +v); draw(); },
-    close: () => { const k = sheet; sheet = null; draw(); if (k && ['gift', 'chest', 'morning'].includes(k.k)) pop(); },
+    close: () => { const k = sheet; sheet = null; draw(); if (k) pop(); },
     end: () => show({ k: 'end' }),
-    next: () => { closeDay(1); sheet = null; draw(false); pop(); },
+    next: () => { const r = closeDay(1); sheet = null; if (r.fell) return show({ k: 'morning', ...r }); draw(false); pop(); },
+    bosses: () => show({ k: 'bosses' }), node: v => show({ k: 'node', id: v }), tree: () => { sheet = null; DO.tab('ach'); },
     slip: v => slip(+v),
     unslip: v => { S.hp = Math.min(HP, S.hp + S.bad.list.find(b => b.id === +v).lost.pop()); log = 'Зрив скасовано.'; draw(); if (!$(`#u${v}`)) $(`#b${v}`).focus({ preventScroll: true }); },
     bad: () => show({ k: 'bad' }), badadd: v => addBad(...BAD[v]),
@@ -480,19 +534,20 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     badon: () => { S.bad.on = true; S.tried.bad = 1; sheet = null; draw(); toast('Спокуси під квестами'); },
     badoff: () => { S.bad.on = false; sheet = null; draw(); toast('Спокуси вимкнено, список збережено'); },
     chest: () => show({ k: 'chest', c: S.chests[0] }),
-    openchest: () => { beep('coin'); const c = S.chests.shift(); S.coins += c.coins; if (c.item) { if (S.own.includes(c.item)) { delete c.item; S.coins += 50; c.coins += 50; } else S.own.push(c.item); } S.tried.chest = 1; show({ k: 'chest', c, open: true, shown: true }); },
+    openchest: () => { beep('coin'); const c = S.chests.shift(); S.coins += c.coins; if (c.item) { if (S.own.includes(c.item)) { delete c.item; S.coins += 50; c.coins += 50; } else S.own.push(c.item); } rewards(); S.tried.chest = 1; show({ k: 'chest', c, open: true, shown: true }); },
     slot: v => { S.slot = v; tryOn = null; draw(); }, style: v => { style = v; tryOn = null; draw(false); },
     try: v => { tryOn = v; draw(); },
     look: v => { const [k, x] = v.split(','); S.look[k] = isNaN(x) ? x : +x; S.tried.look = 1; draw(); },
     random: () => { const any = a => a[Math.floor(Math.random() * a.length)], n = a => Math.floor(Math.random() * a.length), sex = any(['m', 'f']); S.look = { sex, skin: any(SKIN_ORDER.slice(0, 8)), hair: any(Object.keys(HAIR)), color: n(HAIRC), eyes: n(EYES), beard: sex === 'm' ? any(Object.keys(BEARDS)) : 'none' }; S.tried.look = 1; draw(); },
-    petpick: v => { S.eq.pet = v; draw(); }, morepets: () => { style = ''; S.slot = 'pet'; draw(false); },
+    petpick: v => { S.eq.pet = v; tryOn = null; draw(); }, morepets: () => { style = ''; S.slot = 'pet'; draw(false); },
+    trywear: v => { const i = item('wear:' + v); if (v === 'none' || S.own.includes(i.key)) { tryOn = null; DO.petlook('wear,' + v); } else { tryOn = i.key; draw(); } },
     petlook: v => { const [k, x] = v.split(','), id = S.eq.pet; S.pets[id] = { ...petLook(id), [k]: isNaN(x) ? x : +x }; S.tried.look = 1; draw(); },
     settings: () => show({ k: 'settings' }),
     set: v => { const [k, x] = v.split(','); S.set[k] = x; if (k === 'lang') log = ''; draw(); },
     flip: k => { S.set[k] = !S.set[k]; draw(); if (k === 'sound') beep('coin'); },
     on: () => { const i = item(tryOn); S.eq[i.slot] = i.id; tryOn = null; S.tried.wear = 1; draw(); },
     off: () => { delete S.eq[item(tryOn).slot]; tryOn = null; draw(); },
-    buy: () => { beep('coin'); const i = item(tryOn); S.coins -= i.price; S.own.push(i.key); S.eq[i.slot] = i.id; tryOn = null; S.tried.wear = 1; draw(); toast(`${i.name}: твоє`); },
+    buy: () => { beep('coin'); const i = item(tryOn); S.coins -= i.price; S.own.push(i.key); if (i.slot === 'wear') S.pets[S.eq.pet] = { ...petLook(S.eq.pet), wear: i.id }; else S.eq[i.slot] = i.id; tryOn = null; S.tried.wear = 1; rewards(); draw(); if (gifts.length) pop(); else toast(`${i.name}: твоє`); },
     wearnow: v => { const i = item(v); S.eq[i.slot] = i.id; S.tried.wear = 1; sheet = null; draw(); pop(); },
     catalog: () => show({ k: 'catalog' }), group: v => { group = v; draw(); }, skill: id => show({ k: 'skill', id, pick: [0] }),
     idea: v => { const s = SK[sheet.id], i = +v; if (S.sk[s.id] != null) { addQ(s, i); draw(); } else { sheet.pick = sheet.pick.includes(i) ? sheet.pick.filter(x => x !== i) : [...sheet.pick, i]; draw(); } },
@@ -543,7 +598,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     let s = d?.v ? d : null; try { s ??= JSON.parse(localStorage.getItem(KEY)); } catch {}
     if (s?.v === 2) s = convert(s);
     if (s?.v === 3) s = { ...s, v: 4, xp: longer(s.xp) };
-    if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, ...s, look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
+    if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, got: [], best: s.streak || 0, ...s, own: [...new Set([...f.own, ...(s.own || [])])], look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
     draw(false); if (!S.demo && !S.intro && !S.visits.includes(dayKey()) && S.day === dayKey()) S.visits.push(dayKey()); roll();
   };
   document.fonts?.ready.then(cards); document.fonts?.addEventListener?.('loadingdone', cards);

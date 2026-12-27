@@ -55,7 +55,7 @@ aside .ghost{margin-top:18px;width:auto;padding-inline:22px;color:var(--ink)}
 .five{position:relative}.five::after{content:"";position:absolute;inset:0 -3px 0 0;background:repeating-linear-gradient(90deg,transparent 0 calc(20% - 3px),var(--card) calc(20% - 3px) 20%)}
 .lead.tight{margin:8px 0 0}
 .foe{position:absolute;right:10px;top:104px;width:146px;color:#fff;text-align:right;background:#241838d0;padding:4px 8px 6px}
-.foe b{display:block;font-size:19px;line-height:1.05;margin-bottom:3px}.foe .bar{height:9px;background:#0007}.foe span:last-child{display:none}
+.foe b{display:block;font-size:19px;line-height:1.05;margin-bottom:3px}.foe .bar{height:9px;background:#0007}.foe small{display:block;font-size:13px;margin-top:3px}
 .log{background:var(--deep);color:#fff;padding:10px 16px;font-size:15px;min-height:42px;border-top:4px solid var(--deep2)}
 .dmg{position:absolute;right:20%;top:150px;font-size:44px;line-height:1;color:#fff;text-shadow:3px 0 #e8374f,-3px 0 #e8374f,0 3px #e8374f,0 -3px #e8374f;animation:dmg 1s steps(8) both}
 .dmg.hurt{right:auto;left:26%}
@@ -105,6 +105,7 @@ aside .ghost{margin-top:18px;width:auto;padding-inline:22px;color:var(--ink)}
 .tile{background:var(--card);padding:10px;text-align:left}.tile .art{margin:0 auto 8px}.grid:not(.four) .tile{display:grid;grid-template-rows:88px auto auto}.grid:not(.four) .art{place-self:center}
 .four .tile{padding:8px 2px 0}.four .art{margin-bottom:0}
 .tile[aria-pressed=true]{box-shadow:inset 0 0 0 4px var(--gold)}.tile[aria-pressed=true]{background:light-dark(#fff6da,#463a2c)}
+.r1{--r:#3f8fe0}.r2{--r:#a45cf0}.r3{--r:#f09a1a}:is(.r1,.r2,.r3) .st{border-top:3px solid var(--r);padding-top:4px}.three .st{justify-content:center;width:100%}
 .tile b{font-size:15px;font-weight:600;line-height:1.2}
 .st{display:flex;align-items:center;gap:5px;font-size:14px;color:var(--soft);margin-top:3px}.st .ic{width:15px;height:15px}
 .act{flex:none;display:flex;align-items:center;gap:12px;padding:9px 14px;background:var(--deep);color:#fff;min-height:72px}
@@ -168,3 +169,15 @@ body.still *{animation:none!important;transition:none!important}body.still .dmg{
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.dmg{display:none}}
 /* Безкоштовний тариф Netlify ставить свій значок унизу праворуч. Лишаємо під меню смугу, щоб він не закривав кнопки. */
 @media(max-width:679px){.web aside{display:none}main:has(~#nl-badge-frame){padding-bottom:58px;background:var(--deep)}}
+/* Дерево ачівок: лінії малюють самі клітинки */
+.tree{display:grid;justify-items:center;--w:4px}.tree .art{display:block}
+.node{position:relative;width:68px;height:68px;display:grid;place-items:center;background:var(--card);box-shadow:inset 0 0 0 4px var(--line)}
+.node.on{background:light-dark(#fff0bf,#5a4620);box-shadow:inset 0 0 0 4px var(--gold)}.node.next .art{filter:grayscale(1);opacity:.6}.node.far{background:var(--line);color:var(--soft)}.node b{font:700 34px/1 Handjet,sans-serif}
+.node>i{position:absolute;left:8px;right:8px;bottom:8px;height:6px;background:var(--line)}.node u{display:block;height:100%;background:#d18a12}
+.cols{position:relative;width:100%;display:grid;grid-template-columns:repeat(4,1fr);margin-top:20px;padding-top:12px}
+.cols::before{content:'';position:absolute;left:12.5%;right:12.5%;top:0;height:var(--w);background:var(--line)}.cols::after{content:'';position:absolute;left:calc(50% - 2px);top:-20px;height:20px;width:var(--w);background:var(--line)}
+.cols>div{position:relative;display:grid;justify-items:center;gap:18px}.cols>div::before{content:'';position:absolute;top:-12px;bottom:34px;width:var(--w);background:var(--line)}
+.cols h3{position:relative;background:var(--bg);padding:2px 0;font-size:18px;margin:0 0 -6px;white-space:nowrap}
+/* Коло босів і падіння */
+.foes .tile{align-content:start}.foes .now{box-shadow:inset 0 0 0 4px var(--gold)}.foes .beat .art{opacity:.35}.foes .off .art{filter:brightness(.25);opacity:.5}
+.fell{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px}.fell li{display:flex;align-items:center;gap:8px;background:var(--card);padding:7px;font-size:14px}.fell div>b{display:block;font-weight:600;line-height:1.15}.fell div>span{display:flex;align-items:center;gap:5px;font-weight:700;font-size:16px}.fell i{border:5px solid transparent;border-left-color:#e8374f;margin-right:-5px}

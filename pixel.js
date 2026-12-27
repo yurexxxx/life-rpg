@@ -243,7 +243,7 @@ const chest = open => get('C' + open, () => ({ p: { h: '#a5673a', d: '#7a4a2b', 
   if (open) { q(3, 3, 26, 9, 'd'); q(3, 3, 26, 2, 'y'); q(3, 3, 3, 9, 'y'); q(26, 3, 3, 9, 'y'); q(4, 12, 24, 5, 'k'); for (let i = 0; i < 6; i++) disc(7 + i * 4, 13 - i % 2, 2, 'y'); q(9, 11, 1, 2, 'w'); q(21, 11, 1, 2, 'w'); } else { q(4, 6, 24, 3, 'h'); q(3, 8, 26, 7, 'h'); q(3, 14, 26, 1, 'd'); q(7, 6, 3, 9, 'y'); q(22, 6, 3, 9, 'y'); }
   q(3, 16, 26, 12, 'h'); q(3, 21, 26, 1, 'd'); q(3, 16, 26, 2, 'y'); q(7, 16, 3, 12, 'y'); q(22, 16, 3, 12, 'y'); q(3, 26, 26, 2, 'y'); if (!open) { q(13, 12, 6, 8, 'y'); q(15, 15, 2, 3, 'k'); }
 } }), 32, 30);
-const white = s => cache['W' + s.width] ??= (() => { const b = document.createElement('canvas'); b.width = s.width; b.height = s.height; const c = b.getContext('2d'); c.drawImage(s, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#fff'; c.fillRect(0, 0, 99, 99); return b; })();
+const white = s => s.white ??= (() => { const b = document.createElement('canvas'); b.width = s.width; b.height = s.height; const c = b.getContext('2d'); c.drawImage(s, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#fff'; c.fillRect(0, 0, 99, 99); return b; })();
 
 /* Річ окремо для плитки: обрізати по краях */
 function icon(cv, slot, id, look = {}) {
@@ -256,8 +256,8 @@ function icon(cv, slot, id, look = {}) {
   else if (slot === 'cape') s = get('cb' + id, () => CAPES[id].back);
   else s = get({ head: 'hat', arm: 'a', shield: 's' }[slot] + id, () => ({ head: HATS, arm: ARMS, shield: SHIELD })[slot][id]);
   const { data } = s.getContext('2d').getImageData(0, 0, s.width, s.height); let a = 99, b = 99, e = 0, f = 0;
-  for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++) if (data[(y * s.width + x) * 4 + 3]) { a = Math.min(a, x); b = Math.min(b, y); e = Math.max(e, x); f = Math.max(f, y); }
-  cv.width = e - a + 1; cv.height = f - b + 1; cv.getContext('2d').drawImage(s, -a, -b);
+  for (let y = 0; y < s.height; y++) for (let x = 0; x < (slot === 'cape' && CAPES[id].pair ? 17 : s.width); x++) if (data[(y * s.width + x) * 4 + 3]) { a = Math.min(a, x); b = Math.min(b, y); e = Math.max(e, x); f = Math.max(f, y); }
+  cv.width = e - a + 1; cv.height = f - b + 1; cv.getContext('2d').drawImage(s, -a, -b); // крила: на плитці одне, щоб було більше
 }
 
 /* Однотонні значки 9×9 */
@@ -292,6 +292,7 @@ const IC = Object.fromEntries(Object.entries({
   undo: '...#..... ..##..... .######.. ..##...#. ...#....# ........# .......#. ..#####..', cross: '##...## ###.### .#####. ..###.. .#####. ###.### ##...##',
   share: '....#.... ...###... ..#####.. ....#.... .##.#.##. .#..#..#. .#.....#. .#.....#. .#######.',
   lock: '..###.. .#...#. .#...#. ####### ###.### ###.### #######',
+  cup: '.#######. ######### #.#####.# #.#####.# .#######. ...###... ....#.... ...###... ..#####..',
   quest: '.#######. .#.....#. .#.###.#. .#.....#. .#.###.#. .#.....#. .#######.', skills: '.......## .......## ....##.## ....##.## .##.##.## .##.##.## .##.##.##',
   hero: '..#####.. .#######. ######### ######### #...#...# #...#...# ##.....## ##.....##', card: '.######. .#....#. .#.##.#. .#.##.#. .#....#. .#.##.#. .######.',
   head: '..#####.. .#######. ######### ######### ##..#..## ##..#..## ##.....##', body: '.##...##. ######### ######### .#.###.#. ...###... ...###... ...###...', arm: '.......## ......##. .....##.. #...##... .###.... ..##..... .#..#.... #........', shield: '######### ####.#### ####.#### #.......# ####.#### .###.###. ..##.##.. ...###... ....#....', cape: '...###... .#######. .#######. .#######. ######### ######### #########', pet: '.##.##... .##.##.## ##.....## ##.###... ..#####.. .#######. .#######. ..##.##..', bg: '......... ......##. ......##. ...#..... ..###..#. .######## ######### ######### .........',
