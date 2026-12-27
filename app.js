@@ -9,6 +9,8 @@
   // Скіл: 1-100 XP це 1 рівень, 101-200 це 2 рівень і так далі. Кожні PART XP дають монети.
   const LV = 100, PART = 20, PART_COINS = 5;
   const lvOf = xp => Math.ceil(xp / LV), inLv = xp => xp ? (xp - 1) % LV + 1 : 0;
+  // Цілі: людина пише їх сама в кожному скілі. Скриня за ціль не частіше ніж раз на GOAL_DAYS днів у скілі, щоб монети не збирали дрібними цілями.
+  const GOAL_MAX = 5, GOAL_DAYS = 7, GOAL_COINS = 50;
   // Спокуси: шкідливі звички, вимкнені за замовчуванням. Забирають лише здоров’я.
   const BAD_MAX = 5, CLEAN = { hp: 2, coins: 5 };
   const BAD = [['Година в соцмережах', 2], ['Сон після опівночі', 2], ['Відкладена важлива справа', 1], ['Імпульсивна покупка', 1], ['Серіал замість справ', 1], ['Куріння', 3]];
@@ -44,10 +46,11 @@
     own: ITEMS.filter(i => i.price === 0).map(i => i.key), eq: { head: 'band', body: 'linen', arm: 'wood', pet: 'chin', bg: 'meadow' }, look: { hair: 'short', color: 0, skin: 0, eyes: 0, sex: 'm', beard: 'none' }, name: '', pets: {},
     set: { theme: 'auto', lang: 'uk', motion: true, sound: false, rest: false, remind: false, time: '20:00' },
     slot: 'head', card: { title: 'Мої рівні скілів', lv: {}, pick: ['eng', 'mind', 'power', 'health', 'order', 'money'] }, tried: {},
+    goals: { eng: [{ id: 1, t: 'Вивчити 300 слів', done: '2026-12-14', paid: 1 }, { id: 2, t: 'Просто розповісти про себе', done: '', paid: 0 }], power: [{ id: 1, t: '10 віджимань поспіль', done: '', paid: 0 }] }, goalPaid: {},
   });
 
   const START_BOSS = 40, OWN_MAX = 2, Q_MAX = 5;
-  const newborn = () => ({ ...fresh(), demo: false, intro: { step: 0, skills: [], quests: null }, day: dayKey(), first: dayKey(), visits: [dayKey()], xp: 0, topLv: 1, hp: HP, coins: 0, streak: 0, total: 0, boss: { id: 'sofa', hp: START_BOSS, max: START_BOSS }, sk: Object.fromEntries(Object.keys(SK).filter(k => SK[k].base).map(k => [k, 0])), past: [], qs: [] });
+  const newborn = () => ({ ...fresh(), demo: false, intro: { step: 0, skills: [], quests: null }, day: dayKey(), first: dayKey(), visits: [dayKey()], xp: 0, topLv: 1, hp: HP, coins: 0, streak: 0, total: 0, boss: { id: 'sofa', hp: START_BOSS, max: START_BOSS }, sk: Object.fromEntries(Object.keys(SK).filter(k => SK[k].base).map(k => [k, 0])), past: [], qs: [], goals: {}, goalPaid: {} });
 
   const $ = s => document.querySelector(s), calm = matchMedia('(prefers-reduced-motion: reduce)');
   const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -60,6 +63,7 @@
   const doneN = () => S.qs.filter(m => m.done).length;
   const mood = () => { const d = doneN(); return hit || (d && d === S.qs.length) ? 'happy' : S.hp <= 10 || (!d && S.sad) ? 'sad' : 'ok'; };
   const mine = () => Object.keys(S.sk), extra = () => mine().filter(k => !SK[k].base), slv = k => lvOf(S.sk[k]);
+  const goalsOf = k => S.goals[k] || [], active = k => goalsOf(k).filter(g => !g.done);
   const badOn = () => S.bad.on && S.bad.list.length > 0, slips = () => S.bad.list.reduce((a, b) => a + b.lost.length, 0);
   const stable = () => { const all = [...S.past, [doneN(), S.qs.length]], p = all.reduce((a, x) => a + x[1], 0); return p ? Math.round(all.reduce((a, x) => a + x[0], 0) / p * 100) : 0; };
 
@@ -146,10 +150,10 @@
         <div><b>${esc(b.name)}</b><span class="meta">${b.lost.length ? `Сьогодні ${b.lost.length} ${plural(b.lost.length, 'раз', 'рази', 'разів')}, −${b.lost.reduce((x, y) => x + y, 0)} HP` : 'Сьогодні чисто'}</span></div>${b.lost.length ? `<button class="more undo" id="u${b.id}" data-a="unslip" data-v="${b.id}" aria-label="Скасувати зрив: ${esc(b.name)}">${IC.undo}</button>` : ''}</li>`).join('')}</ul>` : '<button class="ghost px" id="bset" data-a="bad">Відстежувати спокуси</button>'}${S.demo ? '<button class="main px" id="end" data-a="end">Завершити день</button>' : '<p class="lead mid">Новий день почнеться о 4:00. Квести оновляться самі.</p>'}</div>`;
     },
 
-    skills: () => `<div class="page top">${gear}<h2>Основа героя</h2><p class="lead">Шість скілів, які варто розвивати кожному. ${LV} XP дають рівень, кожна поділка приносить ${PART_COINS} монет.</p>
+    skills: () => `<div class="page top">${gear}<h2>Основа героя</h2><p class="lead">Шість скілів, які варто розвивати кожному. ${LV} XP дають рівень, кожна поділка приносить ${PART_COINS} монет. Торкнись скіла, щоб поставити свою ціль.</p>
       <div class="base">${mine().filter(k => SK[k].base).map(k => `<button class="px" id="k-${k}" data-a="skill" data-v="${k}">${badge(k)}<span><b>${SK[k].name}</b>рівень ${slv(k)}</span>${skbar(k)}</button>`).join('')}</div>
       <h2>Твій шлях</h2><p class="lead">Додаткові скіли, які ти обираєш сам${extra().length ? '' : '. Поки порожньо'}.</p>
-      <div class="own">${extra().map(k => { const n = MARKS.findIndex(m => m > slv(k)); return `<button class="px" id="k-${k}" data-a="skill" data-v="${k}">${badge(k)}<span><b>${SK[k].name}, рівень ${slv(k)}</b>${n < 0 ? 'Усі рубежі пройдено' : `Далі: ${SK[k].path[n]}`}${skbar(k)}</span></button>`; }).join('')}</div>
+      <div class="own">${extra().map(k => { const g = active(k)[0]; return `<button class="px" id="k-${k}" data-a="skill" data-v="${k}">${badge(k)}<span><b>${SK[k].name}, рівень ${slv(k)}</b>${g ? `Ціль: ${esc(g.t)}` : 'Постав свою ціль'}${skbar(k)}</span></button>`; }).join('')}</div>
       <button class="main px" id="cat" data-a="catalog">${IC.plus}Обрати новий скіл</button>
       <section class="week"><div class="row"><h2>Стабільність</h2><strong>${stable()}%</strong></div><p class="lead">Скільки із запланованого ти справді робиш за 7 днів.</p>
       <div class="days">${[...S.past, [doneN(), S.qs.length]].map(([a, b], i) => `<span class="${i === S.past.length ? 'now' : ''}"><i><u style="height:${b ? a / b * 100 : 0}%"></u></i>${a}/${b}</span>`).join('')}</div></section></div>`,
@@ -209,6 +213,17 @@
   // Файл робимо синхронно: телефон дозволяє відкрити вікно «Поділитися» лише одразу після дотику.
   const picture = () => { const cv = document.createElement('canvas'); cv.width = 1080; cv.height = 1920; return new File([Uint8Array.from(atob(story(cv).toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0))], `hero-level-${level(S.xp).lv}.png`, { type: 'image/png' }); };
 
+  // Цілі скіла: активні, підказки, своя, досягнуті
+  const goalsUI = k => {
+    const on = active(k), done = goalsOf(k).filter(g => g.done).sort((a, b) => a.done < b.done ? 1 : -1), hints = SK[k].path.map((t, i) => [t, i]).filter(([t]) => !goalsOf(k).some(g => g.t === t));
+    const li = g => `<li class="px ${g.done ? 'done' : ''}"><button class="box px" id="gc${g.id}" data-a="goal" data-v="${g.id}" aria-pressed="${!!g.done}" aria-label="${g.done ? 'Повернути в активні' : 'Досягнуто'}: ${esc(g.t)}">${g.done ? IC.check : ''}</button><span><b>${esc(g.t)}</b>${g.done ? `<small>${g.done.split('-').reverse().join('.')}</small>` : ''}</span>${g.done ? '' : `<button class="more" id="gd${g.id}" data-a="goaldel" data-v="${g.id}" aria-label="Прибрати: ${esc(g.t)}">${IC.cross}</button>`}</li>`;
+    return `<div class="row gh"><h3>Мої цілі</h3><span class="count">${on.length} з ${GOAL_MAX}</span></div>${on.length ? `<ul class="goals">${on.map(li).join('')}</ul>` : '<p class="lead tight">Чого ти хочеш досягти в цьому скілі? Запиши ціль і постав галочку, коли вийде.</p>'}
+      ${on.length < GOAL_MAX ? `<form id="gf"><label for="gn">Нова ціль</label><div class="inline"><input class="px" id="gn" required maxlength="60" placeholder="Пройти співбесіду" autocomplete="off"><button class="ghost px" id="gs">Додати</button></div></form>
+      ${hints.length ? `<b class="lab">Або обери готову</b><div class="chipset">${hints.map(([t, i]) => `<button class="px" id="gi${i}" data-a="goalidea" data-v="${i}">${IC.plus}${t}</button>`).join('')}</div>` : ''}` : `<p class="lead tight">${GOAL_MAX} активних цілей це максимум. Виконай або прибери одну, щоб додати нову.</p>`}
+      <p class="lead tight">За досягнуту ціль отримаєш скриню з ${GOAL_COINS} монетами, але не частіше ніж раз на тиждень у кожному скілі.</p>
+      ${done.length ? `<h3>Досягнуто</h3><ul class="goals">${done.map(li).join('')}</ul>` : ''}`;
+  };
+
   /* Вікна */
   const close = t => `<button type="button" class="ghost px" id="mx" data-a="close">${t}</button>`;
   const SHEET = {
@@ -262,7 +277,7 @@
     skill: ({ id: k, pick }) => {
       const s = SK[k], has = S.sk[k] != null, l = has ? slv(k) : 0;
       return `<div class="skh">${badge(k)}<div><h2>${s.name}</h2><p>${s.desc}</p></div></div>${has ? `<div class="row"><b>Рівень ${l}</b><span>${inLv(S.sk[k])} зі ${LV} XP</span></div>${skbar(k)}<p class="lead tight">Кожна поділка в ${PART} XP приносить ${PART_COINS} монет.</p>` : ''}
-      <h3>Рубежі</h3><ol class="path" style="--c:${s.color}">${s.path.map((t, i) => `<li class="${l >= MARKS[i] ? 'ok' : ''}"><i class="px">${l >= MARKS[i] ? IC.check : MARKS[i]}</i>${t}</li>`).join('')}</ol>
+${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.path.map(t => `<li>${t}</li>`).join('')}</ul><p class="lead tight">Свої цілі поставиш, коли додаси скіл.</p>`}
       <h3>${has ? 'Готові квести' : 'З чого почнемо'}</h3><ul class="ideas">${s.ideas.map(([n, d], i) => { const on = has ? S.qs.some(q => q.name === n) : pick.includes(i); return `<li><span><b>${n}</b>${reward(d)}</span><button class="box px" id="id${i}" data-a="idea" data-v="${i}" aria-pressed="${on}" ${has && on ? 'disabled' : ''} aria-label="Додати квест: ${n}">${on ? IC.check : IC.plus}</button></li>`; }).join('')}</ul>
       ${has ? '' : '<button class="main px" id="nx" data-a="learn">Додати скіл</button>'}${has && !s.base ? `<button class="ghost px" id="fg" data-a="forget" data-v="${k}">Прибрати скіл</button>` : ''}${has ? close('Закрити') : '<button class="ghost px" id="bk" data-a="catalog">До каталогу</button>'}`;
     },
@@ -289,10 +304,12 @@
     out.look = { sex: pick(L.sex, ['m', 'f'], 'm'), hair: pick(L.hair, Object.keys(HAIR), 'short'), beard: pick(L.beard, Object.keys(BEARDS), 'none'), skin: num(L.skin, 0, SKIN.length - 1), color: num(L.color, 0, HAIRC.length - 1), eyes: num(L.eyes, 0, EYES.length - 1) };
     out.pets = Object.fromEntries(Object.entries(raw.pets || {}).filter(([k]) => PETS[k]).map(([k, p]) => [k, { name: str(p.name, 16), c: num(p.c, 0, PETC.length - 1), wear: pick(p.wear, ['none', 'scarf', 'bow'], 'none') }]));
     out.card = { title: str(raw.card?.title, 30), pick: (raw.card?.pick || []).filter(k => out.sk[k] != null).slice(0, 6), lv: Object.fromEntries(Object.entries(raw.card?.lv || {}).filter(([k]) => SK[k]).map(([k, x]) => [k, num(x, 0, 10)])) };
+    out.goals = Object.fromEntries(Object.entries(raw.goals || {}).filter(([k, x]) => SK[k] && Array.isArray(x)).map(([k, x]) => { let n = 0; return [k, x.slice(0, 200).map((g, i) => ({ id: i + 1, t: str(g?.t, 60).trim(), done: date(g?.done, ''), paid: g?.paid ? 1 : 0 })).filter(g => g.t && (g.done || n++ < GOAL_MAX))]; }));
+    out.goalPaid = Object.fromEntries(Object.entries(raw.goalPaid || {}).filter(([k, d]) => SK[k] && date(d)));
     out.tried = Object.fromEntries(TODO.filter(([k]) => raw.tried?.[k]).map(([k]) => [k, 1])); return out;
   }
 
-  const TODO = [['tick', 'Виконай квест і вдар боса'], ['chest', 'Відкрий скриню'], ['wear', 'Одягни героя'], ['look', 'Зміни вигляд героя чи улюбленця'], ['skill', 'Додай скіл із каталогу'], ['bad', 'Увімкни спокуси'], ['card', 'Поділися карткою героя']];
+  const TODO = [['tick', 'Виконай квест і вдар боса'], ['chest', 'Відкрий скриню'], ['wear', 'Одягни героя'], ['look', 'Зміни вигляд героя чи улюбленця'], ['skill', 'Додай скіл із каталогу'], ['bad', 'Увімкни спокуси'], ['goal', 'Постав ціль у будь-якому скілі'], ['card', 'Поділися карткою героя']];
 
   /* Полотна */
   function opts(k) {
@@ -369,6 +386,20 @@
     if (S.bad.list.length < BAD_MAX && !S.bad.list.some(b => b.name === name)) S.bad.list.push({ id: Math.max(0, ...S.bad.list.map(b => b.id)) + 1, name, hp, lost: [] });
     draw();
   }
+  function addGoal(k, text) {
+    const t = text.trim().slice(0, 60); if (!t) return;
+    if (active(k).length >= GOAL_MAX) return toast(`Активних цілей уже ${GOAL_MAX}. Спершу виконай або прибери одну`);
+    if (active(k).some(g => [g.t, tr(g.t)].includes(t))) return toast('Така ціль уже є');
+    (S.goals[k] ??= []).push({ id: Math.max(0, ...goalsOf(k).map(g => g.id)) + 1, t, done: '', paid: 0 }); S.tried.goal = 1; draw();
+  }
+  function checkGoal(k, id) {
+    const g = goalsOf(k).find(x => x.id === id), today = dayKey();
+    if (g.done) { if (active(k).length >= GOAL_MAX) return toast(`Активних цілей уже ${GOAL_MAX}. Спершу виконай або прибери одну`); g.done = ''; draw(); return; }
+    // Та сама ціль дає скриню лише раз, навіть якщо зняти й знову поставити галочку
+    const pay = !g.paid && (!S.goalPaid[k] || daysFrom(S.goalPaid[k], today) >= GOAL_DAYS); g.done = today;
+    if (pay) { g.paid = 1; S.goalPaid[k] = today; S.chests.push({ why: 'Ціль досягнуто!', coins: GOAL_COINS }); }
+    beep('level'); draw(); toast(pay ? 'Ціль досягнуто! Скриня чекає в квестах' : 'Ціль досягнуто!');
+  }
   function tick(id) {
     const m = S.qs.find(x => x.id === id), [, xp, co] = DIFF[m.diff], k = m.done ? -1 : 1, was = slv(m.skill), parts = Math.floor(S.sk[m.skill] / PART);
     m.done = !m.done; S.xp = Math.max(0, S.xp + k * xp); S.coins += k * co; S.sk[m.skill] = Math.max(0, S.sk[m.skill] + k * xp); S.total += k;
@@ -377,7 +408,7 @@
     S.boss.hp = Math.min(bossMax(), S.boss.hp - k * xp);
     if (k < 0) { log = S.coins < 0 ? 'Удар скасовано. Ці монети вже витрачено, тож баланс нижче нуля.' : 'Удар скасовано.'; draw(); return; }
     S.tried.tick = 1; S.sad = false; hit = 5; beep('hit'); log = `Удар на ${xp}! ${SK[m.skill].name}: +${xp} XP.${got > 0 ? ` Поділка скіла: +${PART_COINS} монет.` : ''}`;
-    if (slv(m.skill) > was) { const i = MARKS.indexOf(slv(m.skill)); toast(i < 0 ? `${SK[m.skill].name}: рівень ${slv(m.skill)}` : `Рубіж: ${SK[m.skill].path[i]}`); }
+    if (slv(m.skill) > was) toast(`${SK[m.skill].name}: рівень ${slv(m.skill)}`);
     if (S.boss.hp <= 0) {
       const pool = ITEMS.filter(i => i.price && !S.own.includes(i.key)), it = pool[Math.floor(Math.random() * pool.length)];
       S.chests.push({ why: `${BOSS[S.boss.id].name}: перемога!`, coins: 100, item: it?.key, boss: 1 }); S.kills++;
@@ -437,6 +468,7 @@
     tick: v => tick(+v),
     edit: v => show({ k: 'edit', m: S.qs.find(m => m.id === +v) || { id: 0, name: '', skill: 'health', diff: 'mid' } }),
     del: v => { S.qs = S.qs.filter(m => m.id !== +v); sheet = null; draw(); toast('Квест видалено'); },
+    goalidea: v => addGoal(sheet.id, SK[sheet.id].path[v]), goal: v => checkGoal(sheet.id, +v), goaldel: v => { S.goals[sheet.id] = goalsOf(sheet.id).filter(g => g.id !== +v); draw(); },
     close: () => { const k = sheet; sheet = null; draw(); if (k && ['gift', 'chest', 'morning'].includes(k.k)) pop(); },
     end: () => show({ k: 'end' }),
     next: () => { closeDay(1); sheet = null; draw(false); pop(); },
@@ -492,6 +524,7 @@
     if (e.target.id === 'ct') { S.card.title = e.target.value; cards(); save(); } });
   document.addEventListener('submit', e => {
     e.preventDefault(); if (e.target.id === 'rf') { try { const n = unpack($('#rc').value); clear(n); toast('Героя відновлено'); roll(); } catch { $('#rerr').textContent = tr('Код не підійшов. Скопіюй його повністю й спробуй ще раз.'); } return; }
+    if (e.target.id === 'gf') { addGoal(sheet.id, $('#gn').value); return; }
     if (e.target.id === 'bf') { const n = $('#bn').value.trim(); if (n) { $('#bn').value = ''; addBad(n, 1); } return; }
     const F = new FormData(e.target), m = sheet.m, name = $('#mn').value.trim(); if (!name) return;
     const x = { name: name === tr(m.name) ? m.name : name, skill: F.get('sk') || m.skill, diff: F.get('df') || m.diff };
@@ -510,7 +543,7 @@
     let s = d?.v ? d : null; try { s ??= JSON.parse(localStorage.getItem(KEY)); } catch {}
     if (s?.v === 2) s = convert(s);
     if (s?.v === 3) s = { ...s, v: 4, xp: longer(s.xp) };
-    if (s?.v === 4) { const f = fresh(); S = { ...f, ...s, look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
+    if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, ...s, look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
     draw(false); if (!S.demo && !S.intro && !S.visits.includes(dayKey()) && S.day === dayKey()) S.visits.push(dayKey()); roll();
   };
   document.fonts?.ready.then(cards); document.fonts?.addEventListener?.('loadingdone', cards);
