@@ -116,7 +116,7 @@
     qs: [['Тренування', 'power', 'hard'], ['Англійська, 20 хвилин', 'eng', 'mid'], ['Випити 2 літри води', 'health', 'easy'], ['Прочитати 10 сторінок', 'mind', 'mid'], ['Записати витрати за день', 'money', 'easy']].map(([name, skill, diff], i) => ({ id: i + 1, name, skill, diff, done: false, ...(i ? {} : { n: 3 }) })),
     own: ITEMS.filter(i => i.price === 0).map(i => i.key), eq: { head: 'band', body: 'linen', arm: 'wood', pet: 'chin', bg: 'meadow' }, look: { hair: 'short', color: 0, skin: 0, eyes: 0, sex: 'm', beard: 'none' }, name: '', pets: {},
     set: { theme: 'auto', lang: 'uk', motion: true, sound: false, taunts: true, rest: false, remind: false, time: '20:00' },
-    slot: 'head', card: { title: 'Мої рівні скілів', lv: {}, pick: ['eng', 'mind', 'power', 'health', 'order', 'money'] }, tried: {}, rate: { on: false, key: '' },
+    slot: 'head', card: { title: 'Мої рівні скілів', lv: {}, pick: ['eng', 'mind', 'power', 'health', 'order', 'money'] }, tried: {}, rate: { on: false, key: '' }, coach: { ok: 0, key: '', log: [], seen: '', asked: 0, later: null, last: null, unread: 0 },
     goals: { eng: [{ id: 1, t: 'Вивчити 300 слів', done: '2026-12-14', paid: 1 }, { id: 2, t: 'Просто розповісти про себе', done: '', paid: 0 }], power: [{ id: 1, t: '10 віджимань поспіль', done: '', paid: 0 }] }, goalPaid: {},
   });
 
@@ -181,6 +181,48 @@
   const capText = () => [S.name, S.eq.pet && petLook(S.eq.pet).name].filter(Boolean).join(' + ');
   const cap = () => { const t = capText(); return `<span class="cap" ${t ? '' : 'hidden'}>${esc(t)}</span>`; };
 
+  /* Улюбленець-коуч. ok: 0 ще не питали, 1 відповідає ШІ, 2 лише готові поради з coach.js. log живе тільки на пристрої. */
+  const LOG_MAX = 40, TALK = '/api/coach', ONLINE = WEB && location.protocol.startsWith('http');
+  const ASKS = { how: 'Як мої скіли?', quest: 'Порадь квест', hobby: 'Порадь хобі', tired: 'Сьогодні мало сил' };
+  const WHY = { limit: 'На сьогодні повідомлення до ШІ закінчилися.', budget: 'Запас ШІ на цей місяць вичерпано.', busy: 'Забагато повідомлень поспіль. Зачекай хвилину.', net: 'ШІ зараз недоступний.' };
+  const HARD = /суїцид|самогуб|покінчити (з|із) (собою|життям)|не хочу жити|вбити себе|нашкодити собі|suicid|kill myself|hurt myself|self.?harm/i;
+  let waiting = false;
+  const petId = () => S.eq.pet || 'chin', petKind = () => tr(item('pet:' + petId()).name), petName = () => petLook(petId()).name || petKind(), aiOn = () => ONLINE && S.coach.ok === 1;
+  const facts = () => {
+    const C = S.coach, d = now(), sk = mine().map(id => ({ id, name: tr(SK[id].name), lv: slv(id), xp: S.sk[id], quests: S.qs.filter(q => q.skill === id).length, ideas: SK[id].ideas })), by = [...sk].sort((a, b) => b.xp - a.xp || b.quests - a.quests), p = S.past.reduce((a, x) => a + x[1], 0);
+    const easy = S.qs.filter(m => today(m) && !m.done && !met(m)).sort((a, b) => DIFF[a.diff][1] - DIFF[b.diff][1])[0];
+    return { en: S.set.lang === 'en', now: d, sk, strong: by[0].xp ? by[0] : null, weak: by.at(-1), have: S.qs.map(q => q.name), plan: S.qs.length, stable: p ? Math.round(S.past.reduce((a, x) => a + x[0], 0) / p * 100) : null, streak: S.streak, sad: S.sad, rest: S.set.rest, asked: C.asked,
+      goals: mine().flatMap(k => active(k).map(g => ({ s: k, t: tr(g.t) }))), easy: easy && tr(easy.name), later: C.later && C.later.d < d ? C.later.t : '', added: C.last && C.last.d < d && S.qs.some(q => q.name === C.last.n) ? tr(C.last.n) : '' };
+  };
+  const put = (C, r, m) => { C.log = [...C.log, { id: (C.log.at(-1)?.id || 0) + 1, r, ...m }].slice(-LOG_MAX); };
+  // Раз на день улюбленець вітається першим
+  const greet = () => { const C = S.coach, d = now(); if (C.seen === d) return; put(C, 'p', { t: COACH.hello(facts()) }); C.seen = d; if (C.later?.d < d) C.later = null; };
+  const petbar = () => { const C = S.coach, hi = !C.unread && C.seen !== now(); return `<button class="petbar px ${hi || C.unread ? 'hi' : ''}" id="pb" data-a="coach">${pic('pet', petId())}<span><b data-raw>${esc(petName())}</b><span ${hi ? 'data-raw' : ''}>${hi ? esc(COACH.hello(facts())) : C.unread ? 'Відповідь уже чекає на тебе' : 'Поговорити й отримати пораду'}</span></span>${IC.chat}</button>`; };
+  const perWeek = q => q.n ? `${q.n} ${plural(q.n, 'раз', 'рази', 'разів')} на тиждень` : whenText(q);
+  const aiFlip = () => ONLINE ? `<button class="flip px" id="f-ai" role="switch" aria-checked="${S.coach.ok === 1}" data-a="coachai" data-v="${S.coach.ok === 1 ? 2 : 1}"><span><b>Відповіді ШІ</b>Улюбленцю відповідає Claude від Anthropic. Туди йдуть повідомлення, ім’я улюбленця, рівні, квести, цілі й серія</span><i class="px"></i></button>` : '';
+  const bubble = m => `<li class="${m.r === 'u' ? 'me' : 'it'}"><p class="px" data-raw>${esc(m.t)}</p>${(m.q || []).map((q, i) => { const on = S.qs.some(x => x.name === q.name), ok = S.sk[q.skill] != null; return `<button class="give px" id="cq${m.id}-${i}" data-a="coachq" data-v="${m.id},${i}" style="--c:${SK[q.skill].color}" ${on || !ok ? 'disabled' : ''} aria-label="Додати квест: ${esc(q.name)}">${badge(q.skill)}<span><b>${esc(q.name)}</b><span class="meta">${reward(q.diff)}${q.n || q.days ? `<span>${perWeek(q)}</span>` : ''}</span></span>${on ? IC.check : IC.plus}</button>`; }).join('')}${(m.h || []).map((h, i) => { const on = S.sk[h.skill] != null; return `<button class="give px" id="ch${m.id}-${i}" data-a="coachh" data-v="${h.skill}" ${on ? 'disabled' : ''}>${badge(h.skill)}<span><b>${SK[h.skill].name}</b>${on ? '<span>Уже розвиваєш</span>' : `<span data-raw>${esc(h.why)}</span>`}</span>${on ? IC.check : IC.plus}</button>`; }).join('')}${m.why ? `<small>${WHY[m.why]}</small>` : ''}</li>`;
+  async function ask(text, kind) {
+    text = text.trim().slice(0, 400); if (!text || waiting) return;
+    const C = S.coach, log = C.log.filter(m => !m.why).slice(-12).map(({ r, t }) => ({ r, t })), local = () => COACH[kind](facts());
+    put(C, 'u', { t: text }); if (kind === 'hobby') C.asked++; if (sheet?.k === 'coach') sheet.text = '';
+    if (!aiOn()) { put(C, 'p', local()); if (kind === 'hobby') save(); draw(); return; }
+    waiting = true; draw(); let a = null, why = 'net'; const F = facts(), stop = new AbortController(), t = setTimeout(() => stop.abort(), 55000);
+    try {
+      const r = await fetch(TALK, { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: C.key, lang: S.set.lang, text, log, game: {
+        kind: petKind(), pet: petLook(petId()).name || '', wd: wday(now()), hour: new Date().getHours(), lv: level(S.xp).lv, age: S.visits.length, hp: S.hp, streak: S.streak, stable: F.stable, rest: S.set.rest, sk: F.sk.map(({ id, lv, xp }) => ({ id, lv, xp })), goals: F.goals,
+        qs: S.qs.map(q => ({ name: tr(q.name), s: q.skill, d: q.diff, days: q.days, n: q.n, wk: runsOf(q), done: q.done, runs: (q.runs || []).length })) } }) });
+      const j = await r.json().catch(() => ({})); if (r.ok && typeof j.text === 'string' && j.text) a = j; else why = j.error || (r.status === 429 ? 'busy' : 'net');
+    } catch {} finally { clearTimeout(t); waiting = false; }
+    if (S.coach !== C) { if (sheet?.k === 'coach') draw(); return; } // героя тим часом замінили
+    const en = S.set.lang === 'en';
+    if (a) {
+      put(C, 'p', { t: a.text.slice(0, 1200), q: (Array.isArray(a.quests) ? a.quests : []).filter(q => S.sk[q?.skill] != null && DIFF[q.diff] && q.name).slice(0, 2).map(q => ({ name: String(q.name).slice(0, 40), skill: q.skill, diff: q.diff, ...plan(q) })), h: (Array.isArray(a.hobbies) ? a.hobbies : []).filter(h => SK[h?.skill] && !SK[h.skill].base).slice(0, 2).map(h => ({ skill: h.skill, why: String(h.why || '').slice(0, 160) })) });
+      if (a.later) C.later = { t: String(a.later).slice(0, 160), d: now() };
+    } else if (why === 'refusal' || HARD.test(text)) put(C, 'p', { t: en ? 'This matters more than the game, and I am not the right one to answer. Please talk to someone close to you or a professional. If you are in danger, call emergency services now.' : 'Це важливіше за гру, і я не можу відповісти на це як слід. Поговори з близькою людиною або фахівцем. Якщо тобі загрожує небезпека, телефонуй екстреній службі зараз.' });
+    else { why = WHY[why] ? why : 'net'; put(C, 'p', { why, ...(kind ? local() : { t: en ? 'I cannot answer this right now. Tap one of the questions below and I will look at your numbers.' : 'Зараз не можу на це відповісти. Торкнись запитання внизу, і я гляну на твої цифри.' }) }); }
+    if (sheet?.k === 'coach') draw(); else { C.unread = 1; toast('Улюбленець відповів тобі'); if (sheet || full) save(); else draw(); } // чужу відкриту форму не чіпаємо
+  }
+
   /* Перший запуск */
   const offers = () => [...S.intro.skills.flatMap(k => [[k, 0], [k, 1]]), ['health', 0], ['power', 2], ['mind', 0], ['order', 0], ['social', 0], ['money', 0]].map(([k, i]) => ({ key: `${k}:${i}`, k, i, name: SK[k].ideas[i][0], diff: SK[k].ideas[i][1] }));
   const suggest = () => [...S.intro.skills.map(k => k + ':0'), 'health:0', 'power:2', 'order:0'].slice(0, 3);
@@ -222,6 +264,7 @@
       <div class="page">${S.chests.length ? `<button class="chestbar px" id="cb" data-a="chest">${pic('chest', '')}<span><b>${S.chests.length > 1 ? `Скрині: ${S.chests.length}` : 'Скриня чекає'}</b>Відкрий нагороду</span></button>` : ''}
       ${askFb() ? `<button class="ghost px ask" id="fba" data-a="feedback">Як тобі гра? Напиши відгук</button>` : ''}
       ${S.dare ? `<div class="dare px ${S.dare.done ? 'won' : ''}"><span class="box">${S.dare.done ? IC.check : `<b>${Math.min(DARES[S.dare.k].v(S.dare), S.dare.n)}/${S.dare.n}</b>`}</span><div><b>${S.dare.done ? 'Виклик виконано' : DARES[S.dare.k].t(S.dare)}</b><span>${S.dare.done ? 'Завтра бос придумає новий.' : `Виклик: −${DARE.hit} HP босу, +${DARE.coins} монет`}</span></div></div>` : ''}
+      ${petbar()}
       <div class="row head"><h2>Квести дня</h2>${dayQs.length ? `<span class="count">${dayQs.filter(m => m.done).length} з ${dayQs.length}</span>` : ''}</div>
       <ul class="quests">${dayQs.map(row).join('') || `<li class="px empty">${S.qs.length ? 'Обов’язкових квестів сьогодні немає. Серія і HP не постраждають.' : 'Дошка порожня. Додай перший квест.'}</li>`}</ul>
       ${weekQs.length ? `<div class="row head week2"><h2>Цього тижня</h2></div><p class="lead tight">Обери для них зручні дні до неділі.</p><ul class="quests">${weekQs.map(row).join('')}</ul>` : ''}${away ? `<button class="ghost px" id="ltr" data-a="later">Не сьогодні: ${away}</button>` : ''}
@@ -246,7 +289,7 @@
       const P = petLook(S.eq.pet), pets = ITEMS.filter(i => i.slot === 'pet' && S.own.includes(i.key));
       const tabHero = () => `<div class="page bag">${heroForm()}</div>`;
       const tabPet = () => `<div class="page bag"><h3>Хто поруч</h3><div class="grid four">${pets.map(i => `<button class="tile px" id="pw-${i.id}" data-a="petpick" data-v="${i.id}" aria-pressed="${S.eq.pet === i.id}" aria-label="${i.name}">${pic('pet', i.id)}</button>`).join('')}</div>
-        ${S.eq.pet ? `<h3>${item('pet:' + S.eq.pet).name}</h3><label for="pn">Ім’я улюбленця</label><input class="px" id="pn" maxlength="16" value="${esc(P.name || '')}" placeholder="Вигадай ім’я" autocomplete="off">
+        ${S.eq.pet ? `<button class="main px" id="ptalk" data-a="coach">${IC.chat}Поговорити</button><h3>${item('pet:' + S.eq.pet).name}</h3><label for="pn">Ім’я улюбленця</label><input class="px" id="pn" maxlength="16" value="${esc(P.name || '')}" placeholder="Вигадай ім’я" autocomplete="off">
         ${swatch('Колір', [NATURAL[S.eq.pet], ...PETC.slice(1)], P.c || 0, 'petlook', 'c')}
         <h3>Речі для улюбленця</h3><p class="lead">Купуєш один раз, а носити можуть усі твої улюбленці.</p><div class="grid three">${[{ id: 'none', name: 'Без речі', key: '' }, ...shop('wear')].map(i => `<button class="tile px${i.price ? ` r${rar(i.price)}` : ''}" id="wear-${i.id}" data-a="trywear" data-v="${i.id}" aria-pressed="${sel ? sel.id === i.id : (P.wear || 'none') === i.id}">${pic('wear', i.id)}<b>${i.name}</b>${i.key ? `<span class="st">${(P.wear || 'none') === i.id ? 'Одягнено' : S.own.includes(i.key) ? 'Є в тебе' : COIN + i.price}</span>` : ''}</button>`).join('')}</div>` : '<p class="lead tight">Обери улюбленця, щоб змінити його вигляд.</p>'}
         <button class="ghost px" id="mp" data-a="morepets">Більше улюбленців</button></div>`;
@@ -366,17 +409,26 @@
     backup: () => `<h2>Код збереження</h2><p>Прогрес зберігається лише в цьому браузері. Скопіюй код у нотатки, щоб відновити героя тут або на іншому пристрої.</p><label for="bc">Твій код</label><input class="px" id="bc" readonly value="${pack()}"><button class="main px" id="nx" data-a="copy">Скопіювати код</button>
       <form id="rf"><label for="rc">Відновити з коду</label><input class="px" id="rc" required placeholder="Встав код сюди" autocomplete="off"><p class="lead tight" id="rerr" role="alert"></p><button class="ghost px" id="rs">Відновити</button></form>${close('Закрити')}`,
     settings: () => `<div class="row"><h2>Налаштування</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div>
+      <button class="flip px" id="sgd" data-a="guide"><span><b>Посібник</b>Як працює гра: квести, боси, скіли та все інше</span><em>Відкрити</em></button>
       <h3>Вигляд</h3><b class="lab">Тема</b>${choice('Тема', [['auto', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']], S.set.theme, 'set', 'theme')}
       <b class="lab">Мова</b>${choice('Мова', [['uk', 'Українська'], ['en', 'English']], S.set.lang, 'set', 'lang')}
       ${flip('motion', 'Анімації', 'Рух героя, удари й смуги')}${flip('taunts', 'Репліки боса', 'Бос дражнить тебе під час бою')}
       <h3>Гра</h3>${flip('sound', 'Звуки', 'Удари, монети й нові рівні')}${flip('rest', 'Режим відпочинку', 'Серія, HP і рівні збережуться, поки ти у відпустці чи хворієш')}
-      <button class="flip px" id="sbad" data-a="bad"><span><b>Спокуси</b>${badOn() ? `Увімкнено, у списку ${S.bad.list.length}` : 'Вимкнено'}</span><em>Налаштувати</em></button>
+      <button class="flip px" id="sbad" data-a="bad"><span><b>Спокуси</b>${badOn() ? `Увімкнено, у списку ${S.bad.list.length}` : 'Вимкнено'}</span><em>Налаштувати</em></button>${aiFlip()}
       <h3>Нагадування</h3>${flip('remind', 'Щоденне нагадування', 'Якщо лишилися незакриті квести')}
       ${S.set.remind ? `<div class="flip px still"><label for="rt">Час нагадування</label><input type="time" id="rt" value="${esc(S.set.time)}" required></div>` : ''}<p class="lead tight">У тестовій версії сповіщення не приходять, вибір лише зберігається.</p>
       ${S.demo ? '' : `<h3>Твій прогрес</h3><div class="flip px still"><span><b>Активних днів: ${S.visits.length} з ${daysFrom(S.first, dayKey()) + 1}</b>Виконано квестів: ${S.total}</span></div>`}
       <button class="main px" id="fbs" data-a="feedback">Написати відгук</button>${installUI()}
       <h3>Дані</h3><button class="ghost px" id="sbk" data-a="backup">Код збереження</button><button class="ghost px" id="ra" data-a="restart">Почати спочатку</button>
-      <h3>З’явиться в додатку</h3><ul class="soon">${['Акаунт і синхронізація', 'Підписка', 'Приватність', 'Допомога'].map(x => `<li>${IC.lock}${x}</li>`).join('')}</ul>`,
+      <h3>З’явиться в додатку</h3><ul class="soon">${['Акаунт і синхронізація', 'Підписка', 'Приватність'].map(x => `<li>${IC.lock}${x}</li>`).join('')}</ul>`,
+    guide: () => `<div class="row"><h2>Посібник</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><p class="lead">Торкнись розділу, щоб прочитати.</p>
+      ${GUIDE({ DIFF, LV, PART, PART_COINS, GOAL_MAX, GOAL_COINS, GOAL_DAYS, HP, MISS, FREEZE_DAYS, FREEZE_MAX, LAP_UP, WEAK_X, DARE, REGEN, BAD_MAX, CLEAN, bosses: BOSSES.length, nodes: NODES.length, extra: Object.values(SK).filter(s => !s.base).length }, S.set.lang === 'en').map(([i, h, rows], n) => `<details class="px" ${n ? '' : 'open'}><summary id="gd${n}">${IC[i]}<b data-raw>${h}</b></summary><div>${rows.map(r => typeof r === 'string' ? `<p data-raw>${r}</p>` : `<p><b data-raw>${r[0]}</b><span data-raw>${r[1]}</span></p>`).join('')}</div></details>`).join('')}
+      <button class="ghost px" id="gb" data-a="settings">До налаштувань</button>`,
+    coach: s => { const C = S.coach, first = ONLINE && !C.ok; return `<div class="row who3">${pic('pet', petId())}<h2 data-raw>${esc(petName())}</h2><button class="box px" id="copt" data-a="coachopt" aria-expanded="${!!s.opt}" aria-label="Налаштування розмови">${IC.more}</button><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div>
+      ${s.opt ? `<div class="copt">${aiFlip()}<button class="ghost px" id="ccl" data-a="coachclear">Очистити розмову</button></div>` : ''}
+      <ul class="talk" role="log" aria-label="Розмова" tabindex="0">${C.log.map(bubble).join('')}${waiting ? '<li class="it"><p class="px wait" role="img" aria-label="Улюбленець думає"><i></i><i></i><i></i></p></li>' : ''}</ul>
+      ${first ? `<div class="deal"><b>Хто відповідатиме?</b><p>Можна розмовляти зі ШІ: це Claude від Anthropic. Йому підуть твої повідомлення, ім’я улюбленця, рівні, квести, цілі й серія. Ім’я героя та спокуси не надсилаються. ШІ може помилятися і не замінює лікаря чи психолога.</p><button class="main px" id="nx" data-a="coachai" data-v="1">Розмовляти зі ШІ</button><button class="ghost px" id="noai" data-a="coachai" data-v="2">Лише готові поради</button></div>`
+        : `<div class="asks">${Object.entries(ASKS).map(([k, t]) => `<button class="px" id="as-${k}" data-a="coachask" data-v="${k}" ${waiting ? 'disabled' : ''}>${t}</button>`).join('')}</div>${aiOn() ? `<form id="cf"><input class="px" id="cm" maxlength="400" value="${esc(s.text || '')}" placeholder="Напиши улюбленцю" aria-label="Повідомлення" autocomplete="off" enterkeyhint="send"><button class="main px" id="cs" aria-label="Надіслати" ${waiting ? 'disabled' : ''}>${IC.back}</button></form>` : ''}`}`; },
     bad: () => {
       const l = S.bad.list, left = BAD.filter(([n]) => !l.some(b => b.name === n));
       return `<h2>Спокуси</h2><p>Відмічай зриви чесно. Герой втратить трохи здоров’я. Якщо HP лишиться на нулі до кінця дня, усі скіли впадуть на 1 рівень. День без зривів із хоча б одним квестом дає +${CLEAN.hp} HP і ${CLEAN.coins} монет.</p>
@@ -399,20 +451,21 @@
       return `<div class="pic">${sc('pic')}</div><h2>${d ? `Виконано ${d} з ${n}` : free ? 'Вільний день' : 'Сьогодні без квестів'}</h2><p>${d ? `+${xp} XP. Серія зросте до ${days(S.streak + 1)}. Для неї вистачає одного квесту.${badOn() ? (slips() ? ` Зривів сьогодні: ${slips()}.` : ` День без зривів: ще +${CLEAN.hp} HP і ${CLEAN.coins} монет.`) : ''}` : free ? 'На сьогодні нічого не заплановано: HP і серія збережуться.' : S.set.rest ? 'Режим відпочинку ввімкнено: серія і здоров’я збережуться.' : S.freeze ? `Спрацює заморозка: серія з ${days(S.streak)} і здоров’я збережуться.` : `Герой втратить ${MISS} HP, а серія почнеться заново. Рівень, монети й речі лишаються.`}</p>${!S.set.rest && (S.hp <= 0 || (!d && !free && !S.freeze && S.hp <= MISS)) ? '<p>HP буде на нулі: усі скіли впадуть на 1 рівень.</p>' : ''}<button class="main px" id="nx" data-a="next">Почати новий день</button>${close('Ще не все')}`;
     },
     chest: ({ c, open }) => `<div class="pic glow">${pic('chest', open ? 1 : '')}</div><h2>${open ? 'Твоя здобич' : c.why}</h2>${open ? `<div class="loot"><span class="px">${COIN}<b>${c.coins}</b></span>${c.item ? `<span class="px">${pic(...c.item.split(':'))}<b>${item(c.item).name}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">Забрати</button>` : `<p>Усередині монети${c.boss ? ' і випадкова річ' : ''}.</p>${c.from && S.set.taunts ? `<p class="quote px">${TAUNTS[c.from].end[0]}</p>` : ''}<button class="main px" id="nx" data-a="openchest">Відкрити скриню</button>${close('Пізніше')}`}`,
-    skill: ({ id: k, pick }) => {
+    skill: ({ id: k, pick, from }) => {
       const s = SK[k], has = S.sk[k] != null, l = has ? slv(k) : 0;
       return `<div class="skh">${badge(k)}<div><h2>${s.name}</h2><p>${s.desc}</p></div></div>${has ? `<div class="row"><b>Рівень ${l}</b><span>${inLv(S.sk[k])} зі ${LV} XP</span></div>${skbar(k)}<p class="lead tight">Кожна поділка в ${PART} XP приносить ${PART_COINS} монет.</p>` : ''}
 ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.path.map(t => `<li>${t}</li>`).join('')}</ul><p class="lead tight">Свої цілі поставиш, коли додаси скіл.</p>`}
       <h3>${has ? 'Готові квести' : 'З чого почнемо'}</h3><ul class="ideas">${s.ideas.map(([n, d], i) => { const on = has ? S.qs.some(q => q.name === n) : pick.includes(i); return `<li><span><b>${n}</b>${reward(d)}</span><button class="box px" id="id${i}" data-a="idea" data-v="${i}" aria-pressed="${on}" ${has && on ? 'disabled' : ''} aria-label="Додати квест: ${n}">${on ? IC.check : IC.plus}</button></li>`; }).join('')}</ul>
-      ${has ? '' : '<button class="main px" id="nx" data-a="learn">Додати скіл</button>'}${has && !s.base ? `<button class="ghost px" id="fg" data-a="forget" data-v="${k}">Прибрати скіл</button>` : ''}${has ? close('Закрити') : '<button class="ghost px" id="bk" data-a="catalog">До каталогу</button>'}`;
+      ${has ? '' : '<button class="main px" id="nx" data-a="learn">Додати скіл</button>'}${has && !s.base ? `<button class="ghost px" id="fg" data-a="forget" data-v="${k}">Прибрати скіл</button>` : ''}${has ? close('Закрити') : `<button class="ghost px" id="bk" data-a="${from || 'catalog'}">${from ? 'До розмови' : 'До каталогу'}</button>`}`;
     },
     catalog: () => `<h2>Обери свій скіл</h2><div class="tabs">${Object.entries(GROUPS).map(([g, n]) => `<button class="px" id="gr-${g}" data-a="group" data-v="${g}" aria-pressed="${group === g}">${n}</button>`).join('')}</div>
       <div class="own">${Object.values(SK).filter(s => s.group === group).map(s => `<button class="px" id="c-${s.id}" data-a="skill" data-v="${s.id}">${badge(s.id)}<span><b>${s.name}</b>${S.sk[s.id] != null ? 'Уже розвиваєш' : s.desc}</span></button>`).join('')}</div>${close('Закрити')}`,
   };
 
-  const pack = () => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(S))));
+  const pack = () => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ ...S, coach: undefined }))));
   // Код міг пошкодитися або прийти від когось: лишаємо тільки відомі скіли, речі й числа.
   const safeLook = L => { const n = (x, max) => Number.isFinite(x) ? Math.max(0, Math.min(max, Math.round(x))) : 0, has = (o, k, d) => Object.hasOwn(o, String(k)) ? k : d; return { sex: L.sex === 'f' ? 'f' : 'm', hair: has(HAIR, L.hair, 'short'), beard: has(BEARDS, L.beard, 'none'), skin: n(L.skin, SKIN.length - 1), color: n(L.color, HAIRC.length - 1), eyes: n(L.eyes, EYES.length - 1) }; };
+  const plan = q => { const days = Array.isArray(q.days) ? [0, 1, 2, 3, 4, 5, 6].filter(i => q.days.includes(i)) : []; return days.length && days.length < 7 ? { days } : q.n ? { n: Math.max(1, Math.min(6, Math.round(q.n) || 1)) } : {}; };
   function unpack(code) {
     const raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/\s/g, '')), c => c.charCodeAt(0)))), f = raw.demo ? fresh() : { ...newborn(), intro: null };
     if (![3, 4].includes(raw.v) || raw.intro) throw 0;
@@ -424,7 +477,6 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     for (const k of ['xp', 'topLv', 'streak', 'total', 'perfect', 'kills']) out[k] = num(raw[k], f[k]);
     out.hp = num(raw.hp, HP, HP); out.best = Math.max(out.streak, num(raw.best, 0)); out.got = NODES.map(x => x.id).filter(x => (raw.got || []).includes(x));
     { const id = pick(raw.boss?.id, BOSSES.map(b => b[0]), 'sofa'), lap = num(raw.boss?.lap, 0, 999), max = num(raw.boss?.max, 0, Math.max(100, bossHp(bossAt(id), lap))) || 100; out.boss = { id, max, lap, hp: Math.max(1, num(raw.boss?.hp, max, max)) }; }
-    const plan = q => { const days = Array.isArray(q.days) ? [0, 1, 2, 3, 4, 5, 6].filter(i => q.days.includes(i)) : []; return days.length && days.length < 7 ? { days } : q.n ? { n: num(q.n, 1, 6) || 1 } : {}; };
     out.qs = (raw.qs || []).filter(q => out.sk[q.skill] != null && DIFF[q.diff]).map((q, i) => ({ id: i + 1, name: str(q.name, 40), skill: q.skill, diff: q.diff, done: !!q.done, heal: num(q.heal, 0, 1), hit: num(q.hit, DIFF[q.diff][1], 20), ...plan(q), runs: (Array.isArray(q.runs) ? q.runs : []).filter(x => date(x)).slice(-7) }));
     out.bad = { on: !!raw.bad?.on, list: (raw.bad?.list || []).slice(0, BAD_MAX).map((b, i) => ({ id: i + 1, name: str(b.name, 40), hp: num(b.hp, 1, 3) || 1, lost: (b.lost || []).map(x => num(x, 0, 3)) })) };
     out.past = (raw.past || []).slice(-6).map(p => [num(p[0], 0), num(p[1], 0)]); out.own = [...new Set([...f.own, ...(raw.own || []).filter(item)])]; out.chests = (raw.chests || []).map(c => ({ why: str(c.why, 60).replace(/[<>&"]/g, ''), coins: num(c.coins, 20, 1000), item: item(c.item) ? c.item : undefined, boss: c.boss ? 1 : 0, from: Object.hasOwn(TAUNTS, String(c.from)) ? c.from : undefined }));
@@ -469,20 +521,22 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
   addEventListener('resize', fit);
 
   function draw(keep = true) {
+    LANG = S.set.lang;
     const tab = S.intro ? 'intro' : S.tab, bagY = keep ? $('.bag')?.scrollTop : 0;
     if (!S.intro) keepDare();
-    const f = document.activeElement?.id, old = $('.scroller'), y = keep && old ? old.scrollTop : 0, sy = keep ? $('.sheet')?.scrollTop : 0, px = keep ? $('.places')?.scrollLeft : 0;
+    const f = document.activeElement?.id, old = $('.scroller'), y = keep && old ? old.scrollTop : 0, sy = keep ? $('.sheet')?.scrollTop : 0, px = keep ? $('.places')?.scrollLeft : 0, ty = $('.talk')?.scrollTop;
     $('#view').innerHTML = `<div class="scroller v-${tab}">${VIEW[tab]()}</div>`; $('#nav').hidden = !!S.intro; $('.scroller').scrollTop = y; if (px && $('.places')) $('.places').scrollLeft = px; if (bagY && $('.bag')) $('.bag').scrollTop = bagY;
     $('#nav').innerHTML = [['today', 'Квести', 'quest'], ['skills', 'Скіли', 'skills'], ['hero', 'Герой', 'hero'], ['ach', 'Ачівки', 'cup'], ['card', 'Рейтинг', 'podium']].map(([k, n, i]) => `<button id="n-${k}" data-a="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${IC[i]}${n}</button>`).join('');
     const o = $('#over'), open = sheet || full;
     o.hidden = !open; o.className = full ? 'full' : '';
-    o.innerHTML = full ? `<button id="fx" data-a="unfull" aria-label="Закрити картку">${card()}</button>` : sheet ? `<div class="sheet ${sheet.shown ? '' : 'in'}" role="dialog" aria-modal="true" aria-label="Вікно">${SHEET[sheet.k](sheet)}</div>` : '';
+    o.innerHTML = full ? `<button id="fx" data-a="unfull" aria-label="Закрити картку">${card()}</button>` : sheet ? `<div class="sheet ${sheet.shown ? '' : 'in'} ${sheet.k === 'coach' ? 'chat' : ''}" role="dialog" aria-modal="true" aria-label="Вікно">${SHEET[sheet.k](sheet)}</div>` : '';
     if (sheet) { sheet.shown = true; $('.sheet').scrollTop = sy || 0; }
+    const say = $('.talk'), len = `${S.coach.log.at(-1)?.id},${waiting},${S.coach.ok},${!!sheet?.opt}`; if (say) { fit(); say.scrollTop = sheet.len === len ? ty : say.scrollHeight; sheet.len = len; }
     $('#view').inert = $('#nav').inert = !!open;
     $('#todo').innerHTML = TODO.map(([k, t]) => `<li class="${S.tried[k] ? 'ok' : ''}"><i class="px">${S.tried[k] ? IC.check : ''}</i>${t}</li>`).join('');
-    if (f) (document.getElementById(f) || (sheet && $('.sheet button')))?.focus({ preventScroll: true });
-    $('#note').textContent = S.demo ? 'Квести, рівні й монети тут вигадані для прикладу. Зміни зберігаються лише у твоєму браузері.' : S.rate.on ? 'Прогрес зберігається в цьому браузері. У рейтинг ідуть лише ім’я, вигляд героя й рівні.' : 'Прогрес зберігається лише в цьому браузері. Код збереження є в налаштуваннях.';
-    LANG = S.set.lang; document.documentElement.lang = LANG; document.body.dataset.mode = S.set.theme; document.body.classList.toggle('still', !S.set.motion);
+    if (f) (document.getElementById(f) || (sheet && $('.sheet button')))?.focus({ preventScroll: true }); if (f === 'cm') $('#cm')?.setSelectionRange(999, 999);
+    $('#note').textContent = S.demo ? 'Квести, рівні й монети тут вигадані для прикладу. Зміни зберігаються лише у твоєму браузері.' : S.coach.ok === 1 ? 'Прогрес зберігається в цьому браузері. У рейтинг і до ШІ йде лише те, на що ти погодишся.' : S.rate.on ? 'Прогрес зберігається в цьому браузері. У рейтинг ідуть лише ім’я, вигляд героя й рівні.' : 'Прогрес зберігається лише в цьому браузері. Код збереження є в налаштуваннях.';
+    document.documentElement.lang = LANG; document.body.dataset.mode = S.set.theme; document.body.classList.toggle('still', !S.set.motion);
     translate($('main')); fit(); save();
   }
   const show = k => { sheet = k; $('#toast').className = ''; draw(false); ($('#mn') || $('#nx') || $('.sheet button'))?.focus({ preventScroll: true }); };
@@ -642,7 +696,11 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     petpick: v => { S.eq.pet = v; tryOn = null; draw(); }, morepets: () => { style = ''; S.slot = 'pet'; draw(false); },
     trywear: v => { const i = item('wear:' + v); if (v === 'none' || S.own.includes(i.key)) { tryOn = null; DO.petlook('wear,' + v); } else { tryOn = i.key; draw(); } },
     petlook: v => { const [k, x] = v.split(','), id = S.eq.pet; S.pets[id] = { ...petLook(id), [k]: isNaN(x) ? x : +x }; S.tried.look = 1; draw(); },
-    settings: () => show({ k: 'settings' }),
+    settings: () => show({ k: 'settings' }), guide: () => show({ k: 'guide' }),
+    coach: () => { greet(); S.coach.unread = 0; show({ k: 'coach', text: '' }); }, coachask: k => ask(tr(ASKS[k]), k), coachopt: () => { sheet.opt = !sheet.opt; draw(); },
+    coachai: v => { S.coach.ok = +v; if (!S.coach.key) S.coach.key = newKey(); draw(); }, coachh: id => show({ k: 'skill', id, pick: [0], from: 'coach' }),
+    coachclear: () => { Object.assign(S.coach, { log: [], seen: '', later: null, last: null }); sheet.opt = false; greet(); draw(); toast('Розмову очищено'); },
+    coachq: v => { const [id, i] = v.split(',').map(Number), q = S.coach.log.find(m => m.id === id).q[i]; S.qs.push({ ...q, id: Math.max(0, ...S.qs.map(x => x.id)) + 1, done: false }); S.coach.last = { n: q.name, d: now() }; draw(); toast(q.days && !q.days.includes(wday(now())) ? 'Квест з’явиться у свій день' : 'Квест на дошці'); },
     set: v => { const [k, x] = v.split(','); S.set[k] = x; if (k === 'lang') log = ''; draw(); },
     flip: k => { S.set[k] = !S.set[k]; draw(); if (k === 'sound') beep('coin'); },
     on: () => { const i = item(tryOn); S.eq[i.slot] = i.id; tryOn = null; S.tried.wear = 1; draw(); },
@@ -666,10 +724,11 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     lv: v => { const [k, d] = v.split(','); S.card.lv[k] = Math.min(10, Math.max(0, cardLv(k) + +d)); draw(); },
     reset: () => clear({ ...newborn(), set: S.set, rate: S.rate }),
   };
+  const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
   let picUrl = '';
   async function join(name) {
     if (!name || busy) return; S.name = name; joinName = null;
-    S.rate = { on: true, key: S.rate.key || [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('') };
+    S.rate = { on: true, key: S.rate.key || newKey() };
     if (await sync()) toast('Ти в рейтингу'); else { S.rate.on = false; draw(); }
   }
   const fbDone = t => { S.fb.sent = Math.max(1, S.visits.length); sheet = null; draw(); toast(t); };
@@ -681,11 +740,12 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const { id, value } = e.target, p = S.eq.pet;
     if (id === 'fgood' || id === 'fbad') { S.fb[id.slice(1)] = value; save(); }
     if (id === 'hn') { S.name = value.trim(); save(); } if (id === 'pn') { S.pets[p] = { ...petLook(p), name: value.trim() }; save(); } if (['hn', 'pn'].includes(id)) { const c = $('.cap'), t = capText(); if (c) { c.textContent = t; c.hidden = !t; } } if (id === 'rt' && value) { S.set.time = value; save(); }
-    if (id === 'jn') joinName = value; if (e.target.id === 'ct') { S.card.title = e.target.value; cards(); save(); } });
+    if (id === 'jn') joinName = value; if (id === 'cm') sheet.text = value; if (e.target.id === 'ct') { S.card.title = e.target.value; cards(); save(); } });
   document.addEventListener('change', e => { const { name, value } = e.target; if (name === 'wh') for (const k of ['days', 'week']) $('#w-' + k).hidden = value !== k; if (name === 'wh' || name === 'dy') $('#werr').textContent = ''; });
   document.addEventListener('submit', e => {
     e.preventDefault(); if (e.target.id === 'rf') { try { const n = unpack($('#rc').value); clear(n); toast('Героя відновлено'); roll(); } catch { $('#rerr').textContent = tr('Код не підійшов. Скопіюй його повністю й спробуй ще раз.'); } return; }
     if (e.target.id === 'jf') { join($('#jn').value.trim()); return; }
+    if (e.target.id === 'cf') { ask($('#cm').value); return; }
     if (e.target.id === 'gf') { addGoal(sheet.id, $('#gn').value); return; }
     if (e.target.id === 'bf') { const n = $('#bn').value.trim(); if (n) { $('#bn').value = ''; addBad(n, 1); } return; }
     const F = new FormData(e.target), m = sheet.m, name = $('#mn').value.trim(); if (!name) return;
@@ -706,7 +766,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     let s = d?.v ? d : null; try { s ??= JSON.parse(localStorage.getItem(KEY)); } catch {}
     if (s?.v === 2) s = convert(s);
     if (s?.v === 3) s = { ...s, v: 4, xp: longer(s.xp) };
-    if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, got: [], best: s.streak || 0, ...s, own: [...new Set([...f.own, ...(s.own || [])])], look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
+    if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, got: [], best: s.streak || 0, ...s, own: [...new Set([...f.own, ...(s.own || [])])], look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, coach: { ...f.coach, ...s.coach }, set: { ...f.set, ...s.set } }; }
     draw(false); talk.t = setTimeout(() => talk(''), 1200); if (!S.demo && !S.intro && !S.visits.includes(dayKey()) && S.day === dayKey()) S.visits.push(dayKey()); roll();
     if (S.tab === 'card') sync(); else if (inRate()) sync('POST', true);
   };

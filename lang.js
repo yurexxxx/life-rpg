@@ -91,7 +91,19 @@ const EN = {
 const many = (n, one, more) => `${n} ${+n === 1 ? one : more}`;
 const EN_ACT = { 'Виконано': 'Done', 'Скасувати': 'Undo', 'Змінити': 'Edit', 'Скасувати зрив': 'Undo slip', 'Прибрати': 'Remove', 'Показувати': 'Show', 'Додати квест': 'Add quest', 'Ціль': 'Goal', 'Досягнуто': 'Reached', 'Повернути в активні': 'Move back to active', 'Твій герой б’ється з босом': 'Your hero is fighting the boss' };
 const EN_WD = { Пн: 'Mon', Вт: 'Tue', Ср: 'Wed', Чт: 'Thu', Пт: 'Fri', Сб: 'Sat', Нд: 'Sun' };
+Object.assign(EN, {
+  'Як мої скіли?': 'How are my skills?', 'Порадь квест': 'Suggest a quest', 'Порадь хобі': 'Suggest a hobby', 'Сьогодні мало сил': 'Low energy today',
+  'На сьогодні повідомлення до ШІ закінчилися.': 'No AI messages left for today.', 'Запас ШІ на цей місяць вичерпано.': 'The AI allowance for this month is used up.', 'Забагато повідомлень поспіль. Зачекай хвилину.': 'Too many messages in a row. Wait a minute.', 'ШІ зараз недоступний.': 'AI is unavailable right now.',
+  'Відповідь уже чекає на тебе': 'Your answer is waiting', 'Поговорити й отримати пораду': 'Talk and get advice', 'Поговорити': 'Talk', 'Улюбленець відповів тобі': 'Your pet has replied', 'Відповіді ШІ': 'AI replies',
+  'Улюбленцю відповідає Claude від Anthropic. Туди йдуть повідомлення, ім’я улюбленця, рівні, квести, цілі й серія': 'Claude by Anthropic speaks for your pet. It receives your messages, the pet’s name, levels, quests, goals and streak',
+  'Посібник': 'Guide', 'Як працює гра: квести, боси, скіли та все інше': 'How the game works: quests, bosses, skills and the rest', 'Відкрити': 'Open', 'Торкнись розділу, щоб прочитати.': 'Tap a section to read it.', 'До налаштувань': 'Back to settings',
+  'Налаштування розмови': 'Chat settings', 'Очистити розмову': 'Clear the chat', 'Розмову очищено': 'Chat cleared', 'Розмова': 'Chat', 'Улюбленець думає': 'Your pet is thinking', 'Хто відповідатиме?': 'Who should answer?',
+  'Можна розмовляти зі ШІ: це Claude від Anthropic. Йому підуть твої повідомлення, ім’я улюбленця, рівні, квести, цілі й серія. Ім’я героя та спокуси не надсилаються. ШІ може помилятися і не замінює лікаря чи психолога.': 'You can talk to an AI: it is Claude by Anthropic. It will receive your messages, the pet’s name, levels, quests, goals and streak. Your hero’s name and temptations are not sent. The AI can be wrong and does not replace a doctor or a psychologist.',
+  'Розмовляти зі ШІ': 'Talk to the AI', 'Лише готові поради': 'Only ready tips', 'Напиши улюбленцю': 'Write to your pet', 'Повідомлення': 'Message', 'Надіслати': 'Send', 'До розмови': 'Back to the chat',
+  'Прогрес зберігається в цьому браузері. У рейтинг і до ШІ йде лише те, на що ти погодишся.': 'Progress is stored in this browser. Only what you agree to goes to the ranking and the AI.',
+});
 const EN_RX = [
+  [/^(\d) (?:раз|рази|разів) на тиждень$/, n => n === '1' ? 'once a week' : `${n} times a week`],
   [/^Твоє місце: (\d+) з (\d+)\.$/, (a, b) => `Your place: ${a} of ${b}.`], [/^(\d+) місце$/, n => `place ${n}`],
   [/^((?:Пн|Вт|Ср|Чт|Пт|Сб|Нд)(?:, (?:Пн|Вт|Ср|Чт|Пт|Сб|Нд))*)$/, s => s.split(', ').map(x => EN_WD[x]).join(', ')], [/^(\d) з (\d) за тиждень(, відкладати вже нікуди)?$/, (a, b, c) => `${a} of ${b} this week${c ? ', no days to spare' : ''}`], [/^Не сьогодні: (\d+)$/, n => `Not today: ${n}`],
   [/^Виконай (\d+) квест\S*$/, n => `Finish ${many(n, 'quest', 'quests')}`], [/^Виконай квест скіла «(.+)»$/, s => `Finish a ${tr(s)} quest`], [/^Виклик: −(\d+) HP босу, \+(\d+) монет$/, (a, b) => `Dare: −${a} HP to the boss, +${b} coins`],

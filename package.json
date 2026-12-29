@@ -1,8 +1,9 @@
 {
   "name": "life-rpg",
   "private": true,
-  "description": "Залежність потрібна лише серверній частині рейтингу (netlify/functions)",
+  "description": "Залежності потрібні лише серверній частині: рейтингу й коучу (netlify/functions)",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@netlify/blobs": "^11.1.15"
   }
 }
