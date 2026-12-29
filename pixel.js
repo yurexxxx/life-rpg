@@ -265,6 +265,7 @@ function icon(cv, slot, id, look = {}) {
 /* Однотонні значки 9×9 */
 const bits = s => { const rows = s.trim().split(/\s+/), w = Math.max(...rows.map(r => r.length)); return `<svg class="ic" viewBox="0 0 ${w} ${rows.length}" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="${rows.map((r, y) => [...r].map((c, x) => c === '#' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')}"/></svg>`; };
 const IC = Object.fromEntries(Object.entries({
+  bell: '....#.... ..#####.. .#######. .#######. .#######. .#######. ######### ......... ...###...',
   health: '.##...##. ####.#### ######### ######### ######### .#######. ..#####.. ...###... ....#....',
   power: '......... .##...##. .##...##. ###...### ######### ###...### .##...##. .##...##. .........',
   mind: '......... ####.#### #..###..# #.#.#.#.# #...#...# #.#.#.#.# ###.#.### ..#####.. .........',

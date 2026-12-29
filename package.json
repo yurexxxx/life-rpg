@@ -1,9 +1,13 @@
 {
   "name": "life-rpg",
   "private": true,
-  "description": "Залежності потрібні лише серверній частині: рейтингу й коучу (netlify/functions)",
+  "description": "Залежності потрібні лише серверній частині: акаунтам, рейтингу, сповіщенням і коучу (netlify/functions)",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test tests/" },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
-    "@netlify/blobs": "^11.1.15"
+    "@google-cloud/firestore": "^9.1.0",
+    "@netlify/blobs": "^11.1.15",
+    "firebase-admin": "^14.7.0"
   }
 }

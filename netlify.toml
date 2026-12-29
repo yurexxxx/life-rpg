@@ -1,7 +1,27 @@
 # На сайт ідуть лише файли гри, серверна частина лежить окремо в netlify/functions
 [build]
-  command = "rm -rf dist && mkdir dist && cp -r index.html style.css *.js manifest.webmanifest icons dist/"
+  command = "node build.mjs"
   publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # Ключ Firebase для браузера відкритий за задумом: доступ до даних він не дає. Якщо збірка все одно вважатиме його витоком, додай у налаштуваннях сайту змінну SECRETS_SCAN_SMART_DETECTION_OMIT_VALUES із цим ключем.
+  SECRETS_SCAN_OMIT_PATHS = "dist/config.js"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["firebase-admin", "@google-cloud/firestore"]
+
+# Сторінка виконує лише власні скрипти й вхід Firebase, її не можна вбудувати в чужий сайт
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com https://app.netlify.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://app.netlify.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://www.gstatic.com https://fonts.googleapis.com https://fonts.gstatic.com https://app.netlify.com; frame-src https://*.firebaseapp.com https://app.netlify.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    Cross-Origin-Opener-Policy = "same-origin-allow-popups"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
 
 [[headers]]
   for = "/manifest.webmanifest"
