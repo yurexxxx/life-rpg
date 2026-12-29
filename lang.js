@@ -93,7 +93,8 @@ const EN_ACT = { 'Виконано': 'Done', 'Скасувати': 'Undo', 'Зм
 const EN_WD = { Пн: 'Mon', Вт: 'Tue', Ср: 'Wed', Чт: 'Thu', Пт: 'Fri', Сб: 'Sat', Нд: 'Sun' };
 Object.assign(EN, {
   'Як мої скіли?': 'How are my skills?', 'Порадь квест': 'Suggest a quest', 'Порадь хобі': 'Suggest a hobby', 'Сьогодні мало сил': 'Low energy today',
-  'На сьогодні повідомлення до ШІ закінчилися.': 'No AI messages left for today.', 'Запас ШІ на цей місяць вичерпано.': 'The AI allowance for this month is used up.', 'Забагато повідомлень поспіль. Зачекай хвилину.': 'Too many messages in a row. Wait a minute.', 'ШІ зараз недоступний.': 'AI is unavailable right now.',
+  'На сьогодні повідомлення до ШІ закінчилися.': 'No AI messages left for today.', 'Запас ШІ на цей місяць вичерпано.': 'The AI allowance for this month is used up.', 'Запас ШІ на сьогодні вичерпано, завтра він оновиться.': 'The AI allowance for today is used up, it renews tomorrow.', 'Сьогодні було кілька запитів не про гру, тому ШІ повернеться завтра.': 'There were several requests today that were not about the game, so the AI will be back tomorrow.',
+  'Забагато повідомлень поспіль. Зачекай хвилину.': 'Too many messages in a row. Wait a minute.', 'ШІ зараз недоступний.': 'AI is unavailable right now.',
   'Відповідь уже чекає на тебе': 'Your answer is waiting', 'Поговорити й отримати пораду': 'Talk and get advice', 'Поговорити': 'Talk', 'Улюбленець відповів тобі': 'Your pet has replied', 'Відповіді ШІ': 'AI replies',
   'Улюбленцю відповідає Claude від Anthropic. Туди йдуть повідомлення, ім’я улюбленця, рівні, квести, цілі й серія': 'Claude by Anthropic speaks for your pet. It receives your messages, the pet’s name, levels, quests, goals and streak',
   'Посібник': 'Guide', 'Як працює гра: квести, боси, скіли та все інше': 'How the game works: quests, bosses, skills and the rest', 'Відкрити': 'Open', 'Торкнись розділу, щоб прочитати.': 'Tap a section to read it.', 'До налаштувань': 'Back to settings',

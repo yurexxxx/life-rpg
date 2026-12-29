@@ -184,7 +184,7 @@
   /* Улюбленець-коуч. ok: 0 ще не питали, 1 відповідає ШІ, 2 лише готові поради з coach.js. log живе тільки на пристрої. */
   const LOG_MAX = 40, TALK = '/api/coach', ONLINE = WEB && location.protocol.startsWith('http');
   const ASKS = { how: 'Як мої скіли?', quest: 'Порадь квест', hobby: 'Порадь хобі', tired: 'Сьогодні мало сил' };
-  const WHY = { limit: 'На сьогодні повідомлення до ШІ закінчилися.', budget: 'Запас ШІ на цей місяць вичерпано.', busy: 'Забагато повідомлень поспіль. Зачекай хвилину.', net: 'ШІ зараз недоступний.' };
+  const WHY = { limit: 'На сьогодні повідомлення до ШІ закінчилися.', budget: 'Запас ШІ на цей місяць вичерпано.', today: 'Запас ШІ на сьогодні вичерпано, завтра він оновиться.', paused: 'Сьогодні було кілька запитів не про гру, тому ШІ повернеться завтра.', busy: 'Забагато повідомлень поспіль. Зачекай хвилину.', net: 'ШІ зараз недоступний.' };
   const HARD = /суїцид|самогуб|покінчити (з|із) (собою|життям)|не хочу жити|вбити себе|нашкодити собі|suicid|kill myself|hurt myself|self.?harm/i;
   let waiting = false;
   const petId = () => S.eq.pet || 'chin', petKind = () => tr(item('pet:' + petId()).name), petName = () => petLook(petId()).name || petKind(), aiOn = () => ONLINE && S.coach.ok === 1;
@@ -203,22 +203,25 @@
   const bubble = m => `<li class="${m.r === 'u' ? 'me' : 'it'}"><p class="px" data-raw>${esc(m.t)}</p>${(m.q || []).map((q, i) => { const on = S.qs.some(x => x.name === q.name), ok = S.sk[q.skill] != null; return `<button class="give px" id="cq${m.id}-${i}" data-a="coachq" data-v="${m.id},${i}" style="--c:${SK[q.skill].color}" ${on || !ok ? 'disabled' : ''} aria-label="Додати квест: ${esc(q.name)}">${badge(q.skill)}<span><b>${esc(q.name)}</b><span class="meta">${reward(q.diff)}${q.n || q.days ? `<span>${perWeek(q)}</span>` : ''}</span></span>${on ? IC.check : IC.plus}</button>`; }).join('')}${(m.h || []).map((h, i) => { const on = S.sk[h.skill] != null; return `<button class="give px" id="ch${m.id}-${i}" data-a="coachh" data-v="${h.skill}" ${on ? 'disabled' : ''}>${badge(h.skill)}<span><b>${SK[h.skill].name}</b>${on ? '<span>Уже розвиваєш</span>' : `<span data-raw>${esc(h.why)}</span>`}</span>${on ? IC.check : IC.plus}</button>`; }).join('')}${m.why ? `<small>${WHY[m.why]}</small>` : ''}</li>`;
   async function ask(text, kind) {
     text = text.trim().slice(0, 400); if (!text || waiting) return;
-    const C = S.coach, log = C.log.filter(m => !m.why).slice(-12).map(({ r, t }) => ({ r, t })), local = () => COACH[kind](facts());
+    const C = S.coach, log = C.log.filter(m => !m.why && !m.off).slice(-12).map(({ r, t }) => ({ r, t })), local = () => COACH[kind](facts());
     put(C, 'u', { t: text }); if (kind === 'hobby') C.asked++; if (sheet?.k === 'coach') sheet.text = '';
     if (!aiOn()) { put(C, 'p', local()); if (kind === 'hobby') save(); draw(); return; }
-    waiting = true; draw(); let a = null, why = 'net'; const F = facts(), stop = new AbortController(), t = setTimeout(() => stop.abort(), 55000);
+    waiting = true; draw(); const mineId = C.log.at(-1).id; let a = null, off = false, why = 'net'; const F = facts(), stop = new AbortController(), t = setTimeout(() => stop.abort(), 55000);
     try {
       const r = await fetch(TALK, { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: C.key, lang: S.set.lang, text, log, game: {
         kind: petKind(), pet: petLook(petId()).name || '', wd: wday(now()), hour: new Date().getHours(), lv: level(S.xp).lv, age: S.visits.length, hp: S.hp, streak: S.streak, stable: F.stable, rest: S.set.rest, sk: F.sk.map(({ id, lv, xp }) => ({ id, lv, xp })), goals: F.goals,
         qs: S.qs.map(q => ({ name: tr(q.name), s: q.skill, d: q.diff, days: q.days, n: q.n, wk: runsOf(q), done: q.done, runs: (q.runs || []).length })) } }) });
-      const j = await r.json().catch(() => ({})); if (r.ok && typeof j.text === 'string' && j.text) a = j; else why = j.error || (r.status === 429 ? 'busy' : 'net');
+      const j = await r.json().catch(() => ({})); if (r.ok && j.off) off = true; else if (r.ok && typeof j.text === 'string' && j.text) a = j; else why = j.error || (r.status === 429 ? 'busy' : 'net');
     } catch {} finally { clearTimeout(t); waiting = false; }
     if (S.coach !== C) { if (sheet?.k === 'coach') draw(); return; } // героя тим часом замінили
     const en = S.set.lang === 'en';
-    if (a) {
+    if (off && !HARD.test(text)) { // сторонній запит: у подальшу розмову з ШІ він не потрапляє
+      const m = C.log.find(x => x.id === mineId); if (m) m.off = 1;
+      put(C, 'p', { off: 1, t: en ? 'I only help with your habits, skills and this game, so I will not do that task for you. But I can turn it into a quest: tell me what you want to get done, and we will split it into steps.' : 'Я допомагаю лише зі звичками, скілами й цією грою, тож саму роботу за тебе не зроблю. Але її можна перетворити на квест: розкажи, що хочеш завершити, і розіб’ємо це на кроки.' });
+    } else if (a) {
       put(C, 'p', { t: a.text.slice(0, 1200), q: (Array.isArray(a.quests) ? a.quests : []).filter(q => S.sk[q?.skill] != null && DIFF[q.diff] && q.name).slice(0, 2).map(q => ({ name: String(q.name).slice(0, 40), skill: q.skill, diff: q.diff, ...plan(q) })), h: (Array.isArray(a.hobbies) ? a.hobbies : []).filter(h => SK[h?.skill] && !SK[h.skill].base).slice(0, 2).map(h => ({ skill: h.skill, why: String(h.why || '').slice(0, 160) })) });
       if (a.later) C.later = { t: String(a.later).slice(0, 160), d: now() };
-    } else if (why === 'refusal' || HARD.test(text)) put(C, 'p', { t: en ? 'This matters more than the game, and I am not the right one to answer. Please talk to someone close to you or a professional. If you are in danger, call emergency services now.' : 'Це важливіше за гру, і я не можу відповісти на це як слід. Поговори з близькою людиною або фахівцем. Якщо тобі загрожує небезпека, телефонуй екстреній службі зараз.' });
+    } else if (off || why === 'refusal' || HARD.test(text)) put(C, 'p', { t: en ? 'This matters more than the game, and I am not the right one to answer. Please talk to someone close to you or a professional. If you are in danger, call emergency services now.' : 'Це важливіше за гру, і я не можу відповісти на це як слід. Поговори з близькою людиною або фахівцем. Якщо тобі загрожує небезпека, телефонуй екстреній службі зараз.' });
     else { why = WHY[why] ? why : 'net'; put(C, 'p', { why, ...(kind ? local() : { t: en ? 'I cannot answer this right now. Tap one of the questions below and I will look at your numbers.' : 'Зараз не можу на це відповісти. Торкнись запитання внизу, і я гляну на твої цифри.' }) }); }
     if (sheet?.k === 'coach') draw(); else { C.unread = 1; toast('Улюбленець відповів тобі'); if (sheet || full) save(); else draw(); } // чужу відкриту форму не чіпаємо
   }
