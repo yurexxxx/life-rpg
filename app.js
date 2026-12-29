@@ -9,6 +9,35 @@
   // Четверте поле: бос приходить лише до тих, хто сам стежить за такою спокусою.
   const LAP_UP = .5, BOSSES = [['sofa', 40], ['phone', 80], ['sugar', 120], ['burger', 160], ['owl', 200], ['later', 250], ['smoke', 300, /(^|[^а-яіїєґ])кур(ін|ит|ю)|сигар|цигар|вейп|тютюн|нікотин|smok|cigar|vap(e|ing)|nicotin/i], ['snake', 360, /алког|(^|[^а-яіїєґ])(пиво|вин[оа]([^а-яіїєґ]|$)|горілк|випив)|alcohol|beer|\bwine/i], ['slots', 430, /азарт|казино|(^|[^а-яіїєґ])ставк|покер|gambl|casino|betting|poker/i], ['shadow', 500]];
   const bossHp = (i, lap) => Math.round(BOSSES[i][1] * (1 + LAP_UP * lap)), bossAt = id => BOSSES.findIndex(b => b[0] === id), bossOpen = i => !BOSSES[i][2] || (badOn() && S.bad.list.some(b => BOSSES[i][2].test(b.name)));
+  // Слабке місце: квести цього скіла б’ють удвічі сильніше. Тінь слабка до найсильнішого скіла героя.
+  const WEAK = { sofa: 'power', phone: 'mind', sugar: 'order', burger: 'health', owl: 'health', later: 'order', smoke: 'power', snake: 'social', slots: 'money' }, WEAK_X = 2;
+  const weakOf = id => WEAK[id] || Object.keys(S.sk).reduce((a, k) => S.sk[k] > S.sk[a] ? k : a, 'health'), dmgOf = q => DIFF[q.diff][1] * (q.skill === weakOf(S.boss.id) ? WEAK_X : 1);
+  // Лють: коли лишилася третина HP. Відпочинок: за кожен пропущений день бос відновлює REGEN від повного HP.
+  const REGEN = .1, rage = () => S.boss.hp <= bossMax() / 3;
+  // Щоденний виклик боса: одне завдання на день, без покарання за невиконане
+  const DARE = { hit: 5, coins: 10 }, doneQ = f => S.qs.filter(q => q.done && f(q)).length;
+  const DARES = {
+    n: { make: () => ({ n: Math.max(2, Math.ceil(S.qs.filter(inPlan).length * .6)) }), can: d => avail().length >= d.n, v: () => doneN(), t: d => `Виконай ${d.n} ${plural(d.n, 'квест', 'квести', 'квестів')}` },
+    weak: { make: () => ({ n: 1, s: weakOf(S.boss.id) }), can: d => avail().some(q => q.skill === d.s), v: d => doneQ(q => q.skill === d.s), t: d => `Виконай квест скіла «${SK[d.s].name}»` },
+    hard: { make: () => ({ n: 1 }), can: () => avail().some(q => q.diff === 'hard'), v: () => doneQ(q => q.diff === 'hard'), t: () => 'Виконай важкий квест' },
+    mix: { make: () => ({ n: 2 }), can: () => new Set(avail().map(q => q.skill)).size > 1, v: () => new Set(S.qs.filter(q => q.done).map(q => q.skill)).size, t: () => 'Виконай квести на 2 різні скіли' },
+    one: { make: () => ({ n: 1 }), can: () => avail().length > 0, v: () => doneN(), t: () => 'Виконай хоча б один квест' },
+  };
+  // Виклик обирається з тих, які сьогодні ще можна виконати. Якщо потрібний квест видалили, бос придумує інший.
+  function keepDare() {
+    if (S.dare && (S.dare.done || DARES[S.dare.k].can(S.dare))) return;
+    const all = Object.keys(DARES).map(k => ({ k, ...DARES[k].make() })).filter(d => DARES[d.k].can(d) && DARES[d.k].v(d) < d.n), main = all.filter(d => d.k !== 'one' && d.k !== S.lastDare), list = main.length ? main : all;
+    S.dare = list[Math.floor(Math.random() * list.length)] || null;
+  }
+  // Репліка боса під ситуацію, без повтору попередньої
+  let line = '';
+  const taunting = () => S.set.taunts && !S.set.rest; // хто хворіє чи відпочиває, того бос не чіпає
+  const speak = (id, kind) => { const x = kind === 'done' ? DONE_TAUNTS : TAUNTS[id][kind], list = Array.isArray(x[0]) ? x : [x], left = list.filter(p => p[0] !== line); return line = (left.length ? left : list)[Math.floor(Math.random() * (left.length || list.length))][0]; };
+  const nowSay = () => {
+    const d = doneN(), id = S.boss.id, open = S.dare && !S.dare.done, h = new Date().getHours();
+    if (allDone()) return speak(id, 'done'); if (S.sad) return speak(id, 'back'); if (open && Math.random() < .35) return line = DARE_TAUNTS[S.dare.k][0];
+    return speak(id, rage() ? 'low' : !d && planN() && !S.demo && (h >= 19 || h < 4) ? 'late' : 'idle');
+  };
   const lapNo = () => S.boss.lap || 0, bossCoins = max => Math.round((40 + max / 4) / 5) * 5;
   const bossNext = () => { let i = bossAt(S.boss.id) + 1, lap = lapNo(); while (i < BOSSES.length && !bossOpen(i)) i++; if (i >= BOSSES.length) { i = 0; lap++; } const hp = bossHp(i, lap); return { id: BOSSES[i][0], hp, max: hp, lap }; };
   // Заморозка рятує серію за пропущений день: одна на старті, далі по одній за кожні FREEZE_DAYS днів серії.
@@ -66,16 +95,27 @@
   const dayKey = () => { const d = new Date(Date.now() - 4 * 36e5); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(x => String(x).padStart(2, '0')).join('-'); };
   const daysFrom = (a, b) => { const n = k => { const [y, m, d] = k.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; }; return n(b) - n(a); };
 
+  // Розклад квесту: days це дні тижня (0 понеділок), n це скільки разів на тиждень, без обох квест щоденний.
+  // runs: дні, коли квест виконано. Тиждень починається в понеділок. Поки новий день не почався, діє день гри S.day.
+  const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'], now = () => S.day || dayKey(), wday = d => (daysFrom('1970-01-01', d) + 3) % 7;
+  const shift = (d, i) => new Date((daysFrom('1970-01-01', d) + i) * 864e5).toISOString().slice(0, 10);
+  const runsOf = (m, d = now()) => { const a = shift(d, -wday(d)); return (m.runs || []).filter(x => x >= a && x < d).length; };
+  // Тижневий квест стає обов’язковим, коли днів до неділі лишилося рівно стільки, скільки ще треба виконань
+  const due = (m, d = now()) => m.n ? m.n > runsOf(m, d) && m.n - runsOf(m, d) >= 7 - wday(d) : !m.days || m.days.includes(wday(d));
+  const met = m => m.n && !m.done && runsOf(m) >= m.n, weekly = m => m.n && !due(m), today = m => !m.n && m.done || due(m);
+  const inPlan = m => m.done || due(m), planN = () => S.qs.filter(inPlan).length, avail = () => S.qs.filter(m => (today(m) || weekly(m)) && !met(m)), allDone = () => doneN() > 0 && doneN() === planN();
+  const whenText = m => m.days ? m.days.map(i => WD[i]).join(', ') : '';
+
   // fresh: приклад із 7 рівнем. newborn: чистий старт із першим запуском (intro).
   const fresh = () => ({
     demo: true, intro: null, day: '', first: '', visits: [], fb: { fun: '', on: '', good: '', bad: '', sent: 0 },
     v: 4, tab: 'today', xp: 312, topLv: 7, hp: 42, coins: 95, streak: 6, freeze: 1, total: 53, best: 6, perfect: 0, kills: 0, got: ['go', 'p1', 'm1'], paid: false, sad: false,
-    boss: { id: 'sofa', hp: 22, max: 40, lap: 0 }, chests: [], bad: { on: false, list: [] },
+    boss: { id: 'sofa', hp: 22, max: 40, lap: 0 }, chests: [], dare: null, lastDare: '', bad: { on: false, list: [] },
     sk: { health: 735, power: 531, mind: 457, order: 612, social: 348, money: 219, eng: 262 }, gone: {},
     past: [[4, 5], [3, 5], [4, 5], [4, 5], [3, 5], [4, 5]],
-    qs: [['Тренування', 'power', 'hard'], ['Англійська, 20 хвилин', 'eng', 'mid'], ['Випити 2 літри води', 'health', 'easy'], ['Прочитати 10 сторінок', 'mind', 'mid'], ['Записати витрати за день', 'money', 'easy']].map(([name, skill, diff], i) => ({ id: i + 1, name, skill, diff, done: false })),
+    qs: [['Тренування', 'power', 'hard'], ['Англійська, 20 хвилин', 'eng', 'mid'], ['Випити 2 літри води', 'health', 'easy'], ['Прочитати 10 сторінок', 'mind', 'mid'], ['Записати витрати за день', 'money', 'easy']].map(([name, skill, diff], i) => ({ id: i + 1, name, skill, diff, done: false, ...(i ? {} : { n: 3 }) })),
     own: ITEMS.filter(i => i.price === 0).map(i => i.key), eq: { head: 'band', body: 'linen', arm: 'wood', pet: 'chin', bg: 'meadow' }, look: { hair: 'short', color: 0, skin: 0, eyes: 0, sex: 'm', beard: 'none' }, name: '', pets: {},
-    set: { theme: 'auto', lang: 'uk', motion: true, sound: false, rest: false, remind: false, time: '20:00' },
+    set: { theme: 'auto', lang: 'uk', motion: true, sound: false, taunts: true, rest: false, remind: false, time: '20:00' },
     slot: 'head', card: { title: 'Мої рівні скілів', lv: {}, pick: ['eng', 'mind', 'power', 'health', 'order', 'money'] }, tried: {},
     goals: { eng: [{ id: 1, t: 'Вивчити 300 слів', done: '2026-12-14', paid: 1 }, { id: 2, t: 'Просто розповісти про себе', done: '', paid: 0 }], power: [{ id: 1, t: '10 віджимань поспіль', done: '', paid: 0 }] }, goalPaid: {},
   });
@@ -86,17 +126,17 @@
   const $ = s => document.querySelector(s), calm = matchMedia('(prefers-reduced-motion: reduce)');
   const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   const plural = (n, a, b, c) => { n = Math.abs(n); const d = n % 10, h = n % 100; return d === 1 && h !== 11 ? a : d > 1 && d < 5 && (h < 12 || h > 14) ? b : c; };
-  let S = newborn(), tryOn = null, sheet = null, gifts = [], hit = 0, T = 0, timer, full = false, editLv = false, style = '', group = 'lang', log = '';
+  let S = newborn(), tryOn = null, sheet = null, gifts = [], hit = 0, T = 0, timer, full = false, editLv = false, style = '', group = 'lang', log = '', speech = '';
 
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
   const still = () => calm.matches || !S.set.motion, petLook = id => S.pets[id] || {};
   const bossMax = () => S.boss.max || 100; // старі збереження без max мали 100
   const doneN = () => S.qs.filter(m => m.done).length;
-  const mood = () => { const d = doneN(); return hit || (d && d === S.qs.length) ? 'happy' : S.hp <= 10 || (!d && S.sad) ? 'sad' : 'ok'; };
+  const mood = () => { const d = doneN(); return hit || allDone() ? 'happy' : S.hp <= 10 || (!d && S.sad) ? 'sad' : 'ok'; };
   const mine = () => Object.keys(S.sk), extra = () => mine().filter(k => !SK[k].base), slv = k => lvOf(S.sk[k]);
   const goalsOf = k => S.goals[k] || [], active = k => goalsOf(k).filter(g => !g.done);
   const badOn = () => S.bad.on && S.bad.list.length > 0, slips = () => S.bad.list.reduce((a, b) => a + b.lost.length, 0);
-  const stable = () => { const all = [...S.past, [doneN(), S.qs.length]], p = all.reduce((a, x) => a + x[1], 0); return p ? Math.round(all.reduce((a, x) => a + x[0], 0) / p * 100) : 0; };
+  const stable = () => { const all = [...S.past, [doneN(), planN()]], p = all.reduce((a, x) => a + x[1], 0); return p ? Math.round(all.reduce((a, x) => a + x[0], 0) / p * 100) : 0; };
 
   /* Дрібні частини */
   const bar = (v, c, label, cls = '') => `<span class="bar ${cls}" role="img" aria-label="${label}"><i style="width:${Math.max(0, Math.min(100, v))}%;background:${c}"></i></span>`;
@@ -168,19 +208,23 @@
     intro: introView,
     today: () => {
       const l = level(S.xp), b = BOSS[S.boss.id];
+      const dayQs = S.qs.filter(today), weekQs = S.qs.filter(weekly), away = S.qs.length - dayQs.length - weekQs.length;
+      const row = m => `<li class="px ${m.done ? 'done' : ''} ${met(m) ? 'full' : ''}" style="--c:${SK[m.skill].color}">
+        ${met(m) ? `<span class="tick"><i>${IC.check}</i></span>` : `<button class="tick" id="t${m.id}" data-a="tick" data-v="${m.id}" aria-pressed="${m.done}" aria-label="${m.done ? 'Скасувати' : 'Виконано'}: ${esc(m.name)}"><i>${m.done ? IC.check : ''}</i></button>`}
+        <div><b>${esc(m.name)}</b><span class="meta">${SK[m.skill].name}${reward(m.diff)}${m.skill === weakOf(S.boss.id) ? `<em class="x2">удар ×${WEAK_X}</em>` : ''}</span>${m.days || m.n ? `<small class="when">${m.days ? whenText(m) : met(m) ? 'На цей тиждень готово' : `${runsOf(m) + (m.done ? 1 : 0)} з ${m.n} за тиждень${due(m) && !m.done ? ', відкладати вже нікуди' : ''}`}</small>` : ''}</div>
+        <button class="more" id="e${m.id}" data-a="edit" data-v="${m.id}" aria-label="Змінити: ${esc(m.name)}">${IC.more}</button></li>`;
       return `<div class="stage" role="img" aria-label="Твій герой б’ється з босом: ${b.name}">${sc('home')}</div>
       <div class="hud"><div class="left"><div class="plate">${S.name ? `<b>${esc(S.name)}</b><small>Рівень ${l.lv}, ${rank(l.lv).toLowerCase()}</small>` : `<b>Рівень ${l.lv}, ${rank(l.lv).toLowerCase()}</b>`}
         <div>${IC.health}${bar(S.hp / HP * 100, '#e8374f', 'Здоров’я')}<span>${S.hp}/${HP}</span></div><div><em>XP</em>${bar(l.cur / l.max * 100, '#ffc93c', 'Досвід')}<span>${l.cur}/${l.max}</span></div></div>${gear}</div>
         <div class="chips"><button class="chip" id="stk" data-a="streak" aria-label="Серія: ${days(S.streak)}. Заморозки: ${S.freeze} з ${FREEZE_MAX}">${FLAME}<b>${S.streak}</b>${SNOW}<b>${S.freeze}</b></button>${chip(COIN, 'Монети:', coins())}</div></div>
-      <button class="foe" id="foe" data-a="bosses" aria-label="Усі боси"><b>${b.name}</b>${bar(S.boss.hp / bossMax() * 100, '#e8374f', `Здоров’я боса: ${S.boss.hp} з ${bossMax()}`)}${lapNo() ? `<small>Коло ${lapNo() + 1}</small>` : ''}</button>
-      <p class="log" aria-live="polite">${log || (S.hp <= 0 ? ZERO : S.hp <= LOW ? `Лишилося ${S.hp} HP. На нулі всі скіли впадуть на 1 рівень.` : S.sad ? 'Герой утомився. Почни з легкого квесту.' : `Кожен квест б’є боса. Лишилось ${S.boss.hp} HP.`)}</p>
+      <button class="foe" id="foe" data-a="bosses" aria-label="Усі боси"><b>${b.name}</b>${bar(S.boss.hp / bossMax() * 100, '#e8374f', `Здоров’я боса: ${S.boss.hp} з ${bossMax()}`)}${lapNo() ? `<small>Коло ${lapNo() + 1}</small>` : ''}</button>${taunting() ? `<p class="say" id="say" ${speech ? '' : 'hidden'}>${speech}</p>` : ''}
+      <p class="log" aria-live="polite">${log || (S.hp <= 0 ? ZERO : S.hp <= LOW ? `Лишилося ${S.hp} HP. На нулі всі скіли впадуть на 1 рівень.` : S.sad ? 'Герой утомився. Почни з легкого квесту.' : rage() ? `Бос лютує! Лишилось ${S.boss.hp} HP.` : `Лишилось ${S.boss.hp} HP. Слабке місце боса: ${SK[weakOf(S.boss.id)].name}.`)}</p>
       <div class="page">${S.chests.length ? `<button class="chestbar px" id="cb" data-a="chest">${pic('chest', '')}<span><b>${S.chests.length > 1 ? `Скрині: ${S.chests.length}` : 'Скриня чекає'}</b>Відкрий нагороду</span></button>` : ''}
       ${askFb() ? `<button class="ghost px ask" id="fba" data-a="feedback">Як тобі гра? Напиши відгук</button>` : ''}
-      <div class="row head"><h2>Квести дня</h2><span class="count">${doneN()} з ${S.qs.length}</span></div>
-      <ul class="quests">${S.qs.map(m => `<li class="px ${m.done ? 'done' : ''}" style="--c:${SK[m.skill].color}">
-        <button class="tick" id="t${m.id}" data-a="tick" data-v="${m.id}" aria-pressed="${m.done}" aria-label="${m.done ? 'Скасувати' : 'Виконано'}: ${esc(m.name)}"><i>${m.done ? IC.check : ''}</i></button>
-        <div><b>${esc(m.name)}</b><span class="meta">${SK[m.skill].name}${reward(m.diff)}</span></div>
-        <button class="more" id="e${m.id}" data-a="edit" data-v="${m.id}" aria-label="Змінити: ${esc(m.name)}">${IC.more}</button></li>`).join('') || '<li class="px empty">Дошка порожня. Додай перший квест.</li>'}</ul>
+      ${S.dare ? `<div class="dare px ${S.dare.done ? 'won' : ''}"><span class="box">${S.dare.done ? IC.check : `<b>${Math.min(DARES[S.dare.k].v(S.dare), S.dare.n)}/${S.dare.n}</b>`}</span><div><b>${S.dare.done ? 'Виклик виконано' : DARES[S.dare.k].t(S.dare)}</b><span>${S.dare.done ? 'Завтра бос придумає новий.' : `Виклик: −${DARE.hit} HP босу, +${DARE.coins} монет`}</span></div></div>` : ''}
+      <div class="row head"><h2>Квести дня</h2>${dayQs.length ? `<span class="count">${dayQs.filter(m => m.done).length} з ${dayQs.length}</span>` : ''}</div>
+      <ul class="quests">${dayQs.map(row).join('') || `<li class="px empty">${S.qs.length ? 'Обов’язкових квестів сьогодні немає. Серія і HP не постраждають.' : 'Дошка порожня. Додай перший квест.'}</li>`}</ul>
+      ${weekQs.length ? `<div class="row head week2"><h2>Цього тижня</h2></div><p class="lead tight">Обери для них зручні дні до неділі.</p><ul class="quests">${weekQs.map(row).join('')}</ul>` : ''}${away ? `<button class="ghost px" id="ltr" data-a="later">Не сьогодні: ${away}</button>` : ''}
       <button class="ghost px" id="add" data-a="edit" data-v="0">${IC.plus}Новий квест</button>${badOn() ? `<div class="row head bad"><h2>Спокуси</h2><button class="px set" id="bset" data-a="bad">Налаштувати</button></div>
       <ul class="quests">${S.bad.list.map(b => `<li class="px slip"><button class="tick" id="b${b.id}" data-a="slip" data-v="${b.id}" aria-label="Відмітити зрив: ${esc(b.name)}, мінус ${b.hp} HP">−${b.hp}</button>
         <div><b>${esc(b.name)}</b><span class="meta">${b.lost.length ? `Сьогодні ${b.lost.length} ${plural(b.lost.length, 'раз', 'рази', 'разів')}, −${b.lost.reduce((x, y) => x + y, 0)} HP` : 'Сьогодні чисто'}</span></div>${b.lost.length ? `<button class="more undo" id="u${b.id}" data-a="unslip" data-v="${b.id}" aria-label="Скасувати зрив: ${esc(b.name)}">${IC.undo}</button>` : ''}</li>`).join('')}</ul>` : '<button class="ghost px" id="bset" data-a="bad">Відстежувати спокуси</button>'}${S.demo ? '<button class="main px" id="end" data-a="end">Завершити день</button>' : '<p class="lead mid">Новий день почнеться о 4:00. Квести оновляться самі.</p>'}</div>`;
@@ -191,8 +235,8 @@
       <h2>Твій шлях</h2><p class="lead">Додаткові скіли, які ти обираєш сам${extra().length ? '' : '. Поки порожньо'}.</p>
       <div class="own">${extra().map(k => { const g = active(k)[0]; return `<button class="px" id="k-${k}" data-a="skill" data-v="${k}">${badge(k)}<span><b>${SK[k].name}, рівень ${slv(k)}</b>${g ? `Ціль: ${esc(g.t)}` : 'Постав свою ціль'}${skbar(k)}</span></button>`; }).join('')}</div>
       <button class="main px" id="cat" data-a="catalog">${IC.plus}Обрати новий скіл</button>
-      <section class="week"><div class="row"><h2>Стабільність</h2><strong>${stable()}%</strong></div><p class="lead">Скільки із запланованого ти справді робиш за 7 днів.</p>
-      <div class="days">${[...S.past, [doneN(), S.qs.length]].map(([a, b], i) => `<span class="${i === S.past.length ? 'now' : ''}"><i><u style="height:${b ? a / b * 100 : 0}%"></u></i>${a}/${b}</span>`).join('')}</div></section></div>`,
+      <section class="week"><div class="row"><h2>Стабільність</h2><strong>${stable()}%</strong></div><p class="lead">Скільки із запланованого ти справді робиш за 7 днів. Дні без планів не рахуються.</p>
+      <div class="days">${[...S.past, [doneN(), planN()]].map(([a, b], i) => `<span class="${i === S.past.length ? 'now' : ''}"><i><u style="height:${b ? a / b * 100 : 0}%"></u></i>${b ? `${a}/${b}` : '–'}</span>`).join('')}</div></section></div>`,
 
     hero: () => {
       const sel = tryOn && item(tryOn), on = sel && S.eq[sel.slot] === sel.id, own = sel && S.own.includes(sel.key);
@@ -275,12 +319,12 @@
       <p class="lead tight">До відгуку додамо твій рівень, кількість днів і квестів, тип пристрою та розмір екрана. Надішли його тому, хто дав тобі посилання.</p>
       <button class="main px" id="nx" data-a="sendfb">Надіслати відгук</button><button class="ghost px" id="fcopy" data-a="copyfb">Скопіювати текст</button>`,
     restart: () => `<h2>Почати спочатку?</h2><p>${S.demo ? 'Зміни в прикладі зникнуть.' : 'Усі рівні, речі, квести й вигляд героя зникнуть. Повернути їх не вийде без коду збереження.'}</p><button class="ghost px red" id="ry" data-a="reset">Стерти й почати з 1 рівня</button><button class="ghost px" id="rd" data-a="demo">Відкрити приклад із 7 рівнем</button>${close('Скасувати')}`,
-    bosses: () => { const now = bossAt(S.boss.id), hid = BOSSES.some((_, i) => i !== now && !bossOpen(i)); return `<div class="row"><h2>Коло ${lapNo() + 1}</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><p>Переможеш останнього, і боси підуть по колу знову. Щокола HP кожного більше на ${LAP_UP * 100}% від початкового.</p>
-      <div class="grid three foes">${BOSSES.map(([id], i) => { const open = i === now || bossOpen(i); return `<div class="tile px ${i === now ? 'now' : i < now ? 'beat' : ''} ${open ? '' : 'off'}">${pic('boss', id)}<b>${BOSS[id].name}</b><span class="st">${i === now ? `${S.boss.hp} з ${bossMax()} HP` : !open ? 'За вибором' : i < now ? 'Переможено' : `${bossHp(i, lapNo())} HP`}</span></div>`; }).join('')}</div>
+    bosses: () => { const now = bossAt(S.boss.id), hid = BOSSES.some((_, i) => i !== now && !bossOpen(i)); return `<div class="row"><h2>Коло ${lapNo() + 1}</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><p>Переможеш останнього, і боси підуть по колу знову. Щокола HP кожного більше на ${LAP_UP * 100}% від початкового.</p><p class="lead">Під HP указано слабке місце: квести цього скіла б’ють удвічі сильніше. За кожен день без квестів бос відновлює ${REGEN * 100}% HP.</p>
+      <div class="grid three foes">${BOSSES.map(([id], i) => { const open = i === now || bossOpen(i); return `<div class="tile px ${i === now ? 'now' : i < now ? 'beat' : ''} ${open ? '' : 'off'}">${pic('boss', id)}<b>${BOSS[id].name}</b><span class="st">${i === now ? `${S.boss.hp} з ${bossMax()} HP` : !open ? 'За вибором' : i < now ? 'Переможено' : `${bossHp(i, lapNo())} HP`}</span><small>${WEAK[id] ? SK[WEAK[id]].name : 'Твій топ-скіл'}</small></div>`; }).join('')}</div>
       ${hid ? '<p class="lead">Боси «за вибором» приходять лише до тих, хто додав куріння, алкоголь чи азартні ігри у свої спокуси.</p><button class="ghost px" id="bset2" data-a="bad">Налаштувати спокуси</button>' : ''}`; },
     node: ({ id }) => { const x = node(id), on = got(id); if (!on && !ready(x)) return `<h2>Невідома ачівка</h2><p>${ready(node(x.from)) ? `Спершу відкрий ачівку «${node(x.from).name}».` : 'Спершу відкрий попередні ачівки цієї гілки.'}</p>${close('Закрити')}`; return `<div class="pic glow">${pic(...x.icon.split(':'))}</div><h2>${x.name}</h2><p>${x.t}</p>${on ? '' : `<div class="row"><b>${prog(x)} з ${x.n}</b></div>${bar(prog(x) / x.n * 100, '#ffc93c', `${prog(x)} з ${x.n}`)}`}<h3>${on ? 'Нагороду отримано' : 'Нагорода'}</h3><div class="loot">${prize(x)}</div>${close('Закрити')}`; },
     ach: ({ ids }) => { const x = node(ids[0]), it = item(x.prize); return ids.length > 1 ? `<h2>Нові ачівки: ${ids.length}</h2><p>Нагороди вже в тебе.</p><div class="loot">${ids.map(i => `<span class="px">${pic(...node(i).icon.split(':'))}<b>${node(i).name}</b></span>`).join('')}</div><button class="main px" id="nx" data-a="tree">Подивитися дерево</button>${close('Закрити')}` : `<div class="pic glow">${pic(...x.icon.split(':'))}</div><h2>${x.name}</h2><p>${x.t}: зроблено!${it ? ' Цю річ не можна купити, лише заслужити.' : ''}</p><div class="loot">${prize(x)}</div>${it ? `<button class="main px" id="nx" data-a="wearnow" data-v="${it.key}">Обрати зараз</button>${close('Покласти в рюкзак')}` : '<button class="main px" id="nx" data-a="close">Забрати</button>'}`; },
-    morning: ({ d, n, text, won, used, fell }) => fell ? `<div class="pic">${sc('pic')}</div><h2>Герой упав</h2><p>${text}</p>${fell.length ? `<ul class="fell">${fell.map(([k, a, b]) => `<li class="px">${badge(k)}<div><b>${SK[k].name}</b><span>${a}<i></i>${b}</span></div></li>`).join('')}</ul>` : ''}<p class="lead">Хворієш чи їдеш у відпустку? Увімкни режим відпочинку в налаштуваннях: HP, серія й рівні не зміняться.</p><button class="main px" id="nx" data-a="close">До квестів</button><button class="ghost px" id="fst" data-a="settings">Відкрити налаштування</button>` : `<div class="pic">${sc('pic')}</div><h2>Новий день</h2><p>${text}</p><div class="loot"><span class="px">${IC.check}<b>Минулого разу: ${d} з ${n}</b></span><span class="px">${FLAME}<b>Серія: ${days(S.streak)}</b></span>${used || won ? `<span class="px">${SNOW}<b>${used ? `Заморозок лишилося: ${S.freeze}` : '+1 заморозка'}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">До квестів</button>`,
+    morning: ({ d, n, free, text, won, used, fell, say }) => fell ? `<div class="pic">${sc('pic')}</div><h2>Герой упав</h2><p>${text}</p>${fell.length ? `<ul class="fell">${fell.map(([k, a, b]) => `<li class="px">${badge(k)}<div><b>${SK[k].name}</b><span>${a}<i></i>${b}</span></div></li>`).join('')}</ul>` : ''}<p class="lead">Хворієш чи їдеш у відпустку? Увімкни режим відпочинку в налаштуваннях: HP, серія й рівні не зміняться.</p><button class="main px" id="nx" data-a="close">До квестів</button><button class="ghost px" id="fst" data-a="settings">Відкрити налаштування</button>` : `<div class="pic">${sc('pic')}</div><h2>Новий день</h2><p>${text}</p>${say && taunting() ? `<p class="quote px"><b>${BOSS[S.boss.id].name}</b><span>${say}</span></p>` : ''}<div class="loot">${free || !n ? '' : `<span class="px">${IC.check}<b>Минулого разу: ${d} з ${n}</b></span>`}<span class="px">${FLAME}<b>Серія: ${days(S.streak)}</b></span>${used || won ? `<span class="px">${SNOW}<b>${used ? `Заморозок лишилося: ${S.freeze}` : '+1 заморозка'}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">До квестів</button>`,
     pic: ({ url }) => `<div class="row"><h2>Картинка героя</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><img class="shotimg" src="${url}" alt="Герой і рівні скілів">
       <p class="lead tight">Завантаж картинку або скопіюй її та встав у чат чи допис. На телефоні її можна також затиснути пальцем.</p>
       <button class="main px" id="nx" data-a="download">Завантажити</button>${window.ClipboardItem && navigator.clipboard?.write ? '<button class="ghost px" id="cpp" data-a="copypic">Скопіювати картинку</button>' : ''}`,
@@ -292,7 +336,7 @@
     settings: () => `<div class="row"><h2>Налаштування</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div>
       <h3>Вигляд</h3><b class="lab">Тема</b>${choice('Тема', [['auto', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']], S.set.theme, 'set', 'theme')}
       <b class="lab">Мова</b>${choice('Мова', [['uk', 'Українська'], ['en', 'English']], S.set.lang, 'set', 'lang')}
-      ${flip('motion', 'Анімації', 'Рух героя, удари й смуги')}
+      ${flip('motion', 'Анімації', 'Рух героя, удари й смуги')}${flip('taunts', 'Репліки боса', 'Бос дражнить тебе під час бою')}
       <h3>Гра</h3>${flip('sound', 'Звуки', 'Удари, монети й нові рівні')}${flip('rest', 'Режим відпочинку', 'Серія, HP і рівні збережуться, поки ти у відпустці чи хворієш')}
       <button class="flip px" id="sbad" data-a="bad"><span><b>Спокуси</b>${badOn() ? `Увімкнено, у списку ${S.bad.list.length}` : 'Вимкнено'}</span><em>Налаштувати</em></button>
       <h3>Нагадування</h3>${flip('remind', 'Щоденне нагадування', 'Якщо лишилися незакриті квести')}
@@ -309,15 +353,20 @@
       <form id="bf"><label for="bn">Своя спокуса</label><div class="inline"><input class="px" id="bn" required maxlength="40" placeholder="Кава після 18:00" autocomplete="off"><button class="ghost px" id="bs">Додати</button></div></form>` : '<p class="lead">П’ять спокус це максимум. Так список лишається коротким.</p>'}
       ${S.bad.on ? `<button class="main px" id="nx" data-a="close">Готово</button><button class="ghost px" id="boff" data-a="badoff">Вимкнути спокуси</button>` : `<button class="main px" id="nx" data-a="badon" ${l.length ? '' : 'disabled'}>${l.length ? 'Увімкнути' : 'Обери хоча б одну'}</button>${close('Не зараз')}`}`;
     },
+    later: () => `<div class="row"><h2>Не сьогодні</h2><button class="box px" id="mx" data-a="close" aria-label="Закрити">${IC.cross}</button></div><p class="lead">Ці квести з’являться у свої дні.</p>
+      <ul class="quests">${S.qs.filter(m => !today(m) && !weekly(m)).map(m => `<li class="px" style="--c:${SK[m.skill].color}"><i class="mark"></i><div><b>${esc(m.name)}</b><span class="meta">${SK[m.skill].name}<span>${whenText(m)}</span></span></div><button class="more" id="e${m.id}" data-a="edit" data-v="${m.id}" aria-label="Змінити: ${esc(m.name)}">${IC.more}</button></li>`).join('')}</ul>`,
     edit: ({ m }) => `<form id="mf"><h2>${m.id ? 'Змінити квест' : 'Новий квест'}</h2><label for="mn">Що зробити</label><input class="px" id="mn" required maxlength="40" value="${esc(tr(m.name))}" placeholder="Наприклад, 15 хвилин розтяжки" autocomplete="off">
       <fieldset><legend>Який скіл прокачує</legend>${mine().map(k => `<label class="opt" style="--c:${SK[k].color}"><input type="radio" name="sk" value="${k}" ${m.skill === k ? 'checked' : ''} ${m.done ? 'disabled' : ''}><span class="px">${SK[k].name}</span></label>`).join('')}</fieldset>
       <fieldset><legend>Складність</legend>${Object.entries(DIFF).map(([k, [n, x]]) => `<label class="opt"><input type="radio" name="df" value="${k}" ${m.diff === k ? 'checked' : ''} ${m.done ? 'disabled' : ''}><span class="px">${n}, ${x} XP</span></label>`).join('')}</fieldset>
+      <fieldset><legend>Коли</legend>${[['day', 'Щодня'], ['days', 'У певні дні'], ['week', 'Кілька разів на тиждень']].map(([k, n]) => `<label class="opt"><input type="radio" name="wh" value="${k}" ${(m.n ? 'week' : m.days ? 'days' : 'day') === k ? 'checked' : ''}><span class="px">${n}</span></label>`).join('')}</fieldset>
+      <fieldset class="seven" id="w-days" ${m.days ? '' : 'hidden'}><legend>Дні тижня</legend>${WD.map((n, i) => `<label class="opt"><input type="checkbox" name="dy" value="${i}" ${(m.days || [0, 2, 4]).includes(i) ? 'checked' : ''}><span class="px">${n}</span></label>`).join('')}</fieldset><p class="lead" id="werr" role="alert"></p>
+      <fieldset class="seven" id="w-week" ${m.n ? '' : 'hidden'}><legend>Скільки разів на тиждень</legend>${[1, 2, 3, 4, 5, 6].map(i => `<label class="opt"><input type="radio" name="wn" value="${i}" ${(m.n || 3) === i ? 'checked' : ''}><span class="px">${i}</span></label>`).join('')}</fieldset>
       <button class="main px" id="ms">${m.id ? 'Зберегти' : 'Додати квест'}</button>${m.id ? `<button type="button" class="ghost px" id="md" data-a="del" data-v="${m.id}">Видалити квест</button>` : ''}${close('Закрити')}</form>`,
     end: () => {
-      const d = doneN(), n = S.qs.length, xp = S.qs.filter(m => m.done).reduce((a, m) => a + DIFF[m.diff][1], 0), days = x => `${x} ${plural(x, 'дня', 'днів', 'днів')}`;
-      return `<div class="pic">${sc('pic')}</div><h2>${d ? `Виконано ${d} з ${n}` : 'Сьогодні без квестів'}</h2><p>${d ? `+${xp} XP. Серія зросте до ${days(S.streak + 1)}. Для неї вистачає одного квесту.${badOn() ? (slips() ? ` Зривів сьогодні: ${slips()}.` : ` День без зривів: ще +${CLEAN.hp} HP і ${CLEAN.coins} монет.`) : ''}` : S.set.rest ? 'Режим відпочинку ввімкнено: серія і здоров’я збережуться.' : S.freeze ? `Спрацює заморозка: серія з ${days(S.streak)} і здоров’я збережуться.` : `Герой втратить ${MISS} HP, а серія почнеться заново. Рівень, монети й речі лишаються.`}</p>${!S.set.rest && (S.hp <= 0 || (!d && !S.freeze && S.hp <= MISS)) ? '<p>HP буде на нулі: усі скіли впадуть на 1 рівень.</p>' : ''}<button class="main px" id="nx" data-a="next">Почати новий день</button>${close('Ще не все')}`;
+      const d = doneN(), n = planN(), free = !d && !n && !S.set.rest, xp = S.qs.filter(m => m.done).reduce((a, m) => a + DIFF[m.diff][1], 0), days = x => `${x} ${plural(x, 'дня', 'днів', 'днів')}`;
+      return `<div class="pic">${sc('pic')}</div><h2>${d ? `Виконано ${d} з ${n}` : free ? 'Вільний день' : 'Сьогодні без квестів'}</h2><p>${d ? `+${xp} XP. Серія зросте до ${days(S.streak + 1)}. Для неї вистачає одного квесту.${badOn() ? (slips() ? ` Зривів сьогодні: ${slips()}.` : ` День без зривів: ще +${CLEAN.hp} HP і ${CLEAN.coins} монет.`) : ''}` : free ? 'На сьогодні нічого не заплановано: HP і серія збережуться.' : S.set.rest ? 'Режим відпочинку ввімкнено: серія і здоров’я збережуться.' : S.freeze ? `Спрацює заморозка: серія з ${days(S.streak)} і здоров’я збережуться.` : `Герой втратить ${MISS} HP, а серія почнеться заново. Рівень, монети й речі лишаються.`}</p>${!S.set.rest && (S.hp <= 0 || (!d && !free && !S.freeze && S.hp <= MISS)) ? '<p>HP буде на нулі: усі скіли впадуть на 1 рівень.</p>' : ''}<button class="main px" id="nx" data-a="next">Почати новий день</button>${close('Ще не все')}`;
     },
-    chest: ({ c, open }) => `<div class="pic glow">${pic('chest', open ? 1 : '')}</div><h2>${open ? 'Твоя здобич' : c.why}</h2>${open ? `<div class="loot"><span class="px">${COIN}<b>${c.coins}</b></span>${c.item ? `<span class="px">${pic(...c.item.split(':'))}<b>${item(c.item).name}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">Забрати</button>` : `<p>Усередині монети${c.boss ? ' і випадкова річ' : ''}.</p><button class="main px" id="nx" data-a="openchest">Відкрити скриню</button>${close('Пізніше')}`}`,
+    chest: ({ c, open }) => `<div class="pic glow">${pic('chest', open ? 1 : '')}</div><h2>${open ? 'Твоя здобич' : c.why}</h2>${open ? `<div class="loot"><span class="px">${COIN}<b>${c.coins}</b></span>${c.item ? `<span class="px">${pic(...c.item.split(':'))}<b>${item(c.item).name}</b></span>` : ''}</div><button class="main px" id="nx" data-a="close">Забрати</button>` : `<p>Усередині монети${c.boss ? ' і випадкова річ' : ''}.</p>${c.from && S.set.taunts ? `<p class="quote px">${TAUNTS[c.from].end[0]}</p>` : ''}<button class="main px" id="nx" data-a="openchest">Відкрити скриню</button>${close('Пізніше')}`}`,
     skill: ({ id: k, pick }) => {
       const s = SK[k], has = S.sk[k] != null, l = has ? slv(k) : 0;
       return `<div class="skh">${badge(k)}<div><h2>${s.name}</h2><p>${s.desc}</p></div></div>${has ? `<div class="row"><b>Рівень ${l}</b><span>${inLv(S.sk[k])} зі ${LV} XP</span></div>${skbar(k)}<p class="lead tight">Кожна поділка в ${PART} XP приносить ${PART_COINS} монет.</p>` : ''}
@@ -342,15 +391,17 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     for (const k of ['xp', 'topLv', 'streak', 'total', 'perfect', 'kills']) out[k] = num(raw[k], f[k]);
     out.hp = num(raw.hp, HP, HP); out.best = Math.max(out.streak, num(raw.best, 0)); out.got = NODES.map(x => x.id).filter(x => (raw.got || []).includes(x));
     { const id = pick(raw.boss?.id, BOSSES.map(b => b[0]), 'sofa'), lap = num(raw.boss?.lap, 0, 999), max = num(raw.boss?.max, 0, Math.max(100, bossHp(bossAt(id), lap))) || 100; out.boss = { id, max, lap, hp: Math.max(1, num(raw.boss?.hp, max, max)) }; }
-    out.qs = (raw.qs || []).filter(q => out.sk[q.skill] != null && DIFF[q.diff]).map((q, i) => ({ id: i + 1, name: str(q.name, 40), skill: q.skill, diff: q.diff, done: !!q.done, heal: num(q.heal, 0, 1) }));
+    const plan = q => { const days = Array.isArray(q.days) ? [0, 1, 2, 3, 4, 5, 6].filter(i => q.days.includes(i)) : []; return days.length && days.length < 7 ? { days } : q.n ? { n: num(q.n, 1, 6) || 1 } : {}; };
+    out.qs = (raw.qs || []).filter(q => out.sk[q.skill] != null && DIFF[q.diff]).map((q, i) => ({ id: i + 1, name: str(q.name, 40), skill: q.skill, diff: q.diff, done: !!q.done, heal: num(q.heal, 0, 1), hit: num(q.hit, DIFF[q.diff][1], 20), ...plan(q), runs: (Array.isArray(q.runs) ? q.runs : []).filter(x => date(x)).slice(-7) }));
     out.bad = { on: !!raw.bad?.on, list: (raw.bad?.list || []).slice(0, BAD_MAX).map((b, i) => ({ id: i + 1, name: str(b.name, 40), hp: num(b.hp, 1, 3) || 1, lost: (b.lost || []).map(x => num(x, 0, 3)) })) };
-    out.past = (raw.past || []).slice(-6).map(p => [num(p[0], 0), num(p[1], 0)]); out.own = [...new Set([...f.own, ...(raw.own || []).filter(item)])]; out.chests = (raw.chests || []).map(c => ({ why: str(c.why, 60).replace(/[<>&"]/g, ''), coins: num(c.coins, 20, 1000), item: item(c.item) ? c.item : undefined, boss: c.boss ? 1 : 0 }));
+    out.past = (raw.past || []).slice(-6).map(p => [num(p[0], 0), num(p[1], 0)]); out.own = [...new Set([...f.own, ...(raw.own || []).filter(item)])]; out.chests = (raw.chests || []).map(c => ({ why: str(c.why, 60).replace(/[<>&"]/g, ''), coins: num(c.coins, 20, 1000), item: item(c.item) ? c.item : undefined, boss: c.boss ? 1 : 0, from: Object.hasOwn(TAUNTS, String(c.from)) ? c.from : undefined }));
     out.eq = Object.fromEntries(Object.entries(raw.eq || {}).filter(([slot, id]) => out.own.includes(slot + ':' + id))); out.eq.bg ??= 'meadow'; out.eq.body ??= 'linen';
     out.look = { sex: pick(L.sex, ['m', 'f'], 'm'), hair: pick(L.hair, Object.keys(HAIR), 'short'), beard: pick(L.beard, Object.keys(BEARDS), 'none'), skin: num(L.skin, 0, SKIN.length - 1), color: num(L.color, 0, HAIRC.length - 1), eyes: num(L.eyes, 0, EYES.length - 1) }; delete out.eq.wear;
     out.pets = Object.fromEntries(Object.entries(raw.pets || {}).filter(([k]) => PETS[k]).map(([k, p]) => [k, { name: str(p.name, 16), c: num(p.c, 0, PETC.length - 1), wear: out.own.includes('wear:' + p.wear) ? p.wear : 'none' }]));
     out.card = { title: str(raw.card?.title, 30), pick: (raw.card?.pick || []).filter(k => out.sk[k] != null).slice(0, 6), lv: Object.fromEntries(Object.entries(raw.card?.lv || {}).filter(([k]) => SK[k]).map(([k, x]) => [k, num(x, 0, 10)])) };
     out.goals = Object.fromEntries(Object.entries(raw.goals || {}).filter(([k, x]) => SK[k] && Array.isArray(x)).map(([k, x]) => { let n = 0; return [k, x.slice(0, 200).map((g, i) => ({ id: i + 1, t: str(g?.t, 60).trim(), done: date(g?.done, ''), paid: g?.paid ? 1 : 0 })).filter(g => g.t && (g.done || n++ < GOAL_MAX))]; }));
     out.goalPaid = Object.fromEntries(Object.entries(raw.goalPaid || {}).filter(([k, d]) => SK[k] && date(d)));
+    { const d = raw.dare; out.dare = d && Object.hasOwn(DARES, d.k) && (d.k !== 'weak' || SK[d.s]) ? { k: d.k, n: num(d.n, 1, 99) || 1, s: SK[d.s] ? d.s : undefined, done: d.done ? 1 : 0 } : null; out.lastDare = ''; }
     out.tried = Object.fromEntries(TODO.filter(([k]) => raw.tried?.[k]).map(([k]) => [k, 1])); return out;
   }
 
@@ -359,7 +410,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
   /* Полотна */
   function opts(k) {
     const sel = tryOn && item(tryOn), worn = sel?.slot === 'wear', eq = k === 'hero' && sel && !worn ? { ...S.eq, [sel.slot]: sel.id } : S.eq, d = doneN();
-    return { bg: eq.bg, pet: eq.pet, eq, look: S.look, petLook: k === 'hero' && worn ? { ...petLook(eq.pet), wear: sel.id } : petLook(eq.pet), mood: k === 'card' || (k === 'hero' && sel) ? 'happy' : k === 'pic' ? ((sheet?.k === 'morning' ? sheet.d && !sheet.fell : d) ? 'happy' : 'sad') : mood(), boss: k === 'home' ? S.boss.id : null, hit: k === 'home' ? hit : 0, ground: k === 'card' ? 85 : 0 };
+    return { bg: eq.bg, pet: eq.pet, eq, look: S.look, petLook: k === 'hero' && worn ? { ...petLook(eq.pet), wear: sel.id } : petLook(eq.pet), mood: k === 'card' || (k === 'hero' && sel) ? 'happy' : k === 'pic' ? ((sheet?.k === 'morning' ? (sheet.d || sheet.free) && !sheet.fell : d || !planN()) ? 'happy' : 'sad') : mood(), boss: k === 'home' ? S.boss.id : null, hit: k === 'home' ? hit : 0, rage: k === 'home' && !S.intro && rage(), ground: k === 'card' ? 85 : 0 };
   }
   const frame = () => document.querySelectorAll('[data-sc]').forEach(c => paint(c, opts(c.dataset.sc), still() ? 0 : T));
   const cards = () => document.querySelectorAll('[data-story]').forEach(story);
@@ -384,6 +435,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
 
   function draw(keep = true) {
     const tab = S.intro ? 'intro' : S.tab, bagY = keep ? $('.bag')?.scrollTop : 0;
+    if (!S.intro) keepDare();
     const f = document.activeElement?.id, old = $('.scroller'), y = keep && old ? old.scrollTop : 0, sy = keep ? $('.sheet')?.scrollTop : 0;
     $('#view').innerHTML = `<div class="scroller v-${tab}">${VIEW[tab]()}</div>`; $('#nav').hidden = !!S.intro; $('.scroller').scrollTop = y; if (bagY && $('.bag')) $('.bag').scrollTop = bagY;
     $('#nav').innerHTML = [['today', 'Квести', 'quest'], ['skills', 'Скіли', 'skills'], ['hero', 'Герой', 'hero'], ['ach', 'Ачівки', 'cup'], ['card', 'Картка', 'card']].map(([k, n, i]) => `<button id="n-${k}" data-a="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${IC[i]}${n}</button>`).join('');
@@ -423,6 +475,12 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     for (const x of NODES) if (!got(x.id) && ready(x) && x.v(S) >= x.n) { S.got.push(x.id); ids.push(x.id); if (typeof x.prize === 'number') S.coins += x.prize; else if (!S.own.includes(x.prize)) S.own.push(x.prize); }
     if (ids.length) gifts.push({ k: 'ach', ids });
   }
+  // Хмаринка боса: з’являється сама час від часу та після удару
+  function talk(kind) {
+    if (!taunting() || S.intro) return;
+    speech = kind === null ? '' : kind ? speak(S.boss.id, kind) : nowSay(); const e = $('#say'); if (!e) return;
+    e.uk = null; e.textContent = tr(speech); e.hidden = !speech; clearTimeout(talk.t); talk.t = setTimeout(() => talk(speech ? null : ''), speech ? 8000 : 14000);
+  }
   const float = (t, cls = '') => { const e = document.createElement('span'); e.className = `dmg ${cls}`; e.textContent = t; $('.stage')?.append(e); };
   function slip(id) {
     const b = S.bad.list.find(x => x.id === id), loss = Math.min(b.hp, S.hp);
@@ -452,18 +510,20 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     m.done = !m.done; S.xp = Math.max(0, S.xp + k * xp); S.coins += k * co; S.sk[m.skill] = Math.max(0, S.sk[m.skill] + k * xp); S.total += k;
     const got = Math.floor(S.sk[m.skill] / PART) - parts; S.coins += got * PART_COINS; // після скасування баланс може стати від’ємним: витрачене не з’являється знову
     if (k > 0) { m.heal = Math.min(1, HP - S.hp); S.hp += m.heal; } else S.hp = Math.max(0, S.hp - (m.heal || 0));
-    S.boss.hp = Math.min(bossMax(), S.boss.hp - k * xp);
+    const weak = m.skill === weakOf(S.boss.id); let dmg = k > 0 ? dmgOf(m) : m.hit ?? xp, dared = false;
+    if (k > 0) { m.hit = dmg; const d = S.dare; if (d && !d.done && DARES[d.k].v(d) >= d.n) { d.done = 1; dared = true; dmg += DARE.hit; S.coins += DARE.coins; } }
+    S.boss.hp = Math.min(bossMax(), S.boss.hp - k * dmg);
     if (k < 0) { log = S.coins < 0 ? 'Удар скасовано. Ці монети вже витрачено, тож баланс нижче нуля.' : 'Удар скасовано.'; draw(); return; }
-    S.tried.tick = 1; S.sad = false; hit = 5; beep('hit'); log = `Удар на ${xp}! ${SK[m.skill].name}: +${xp} XP.${got > 0 ? ` Поділка скіла: +${PART_COINS} монет.` : ''}`;
+    S.tried.tick = 1; S.sad = false; hit = 5; beep('hit'); log = `Удар на ${dmg}!${dared ? ` Виклик виконано: +${DARE.coins} монет.` : weak ? ' Слабке місце!' : ''} ${SK[m.skill].name}: +${xp} XP.${got > 0 ? ` Поділка скіла: +${PART_COINS} монет.` : ''}`;
     if (slv(m.skill) > was) toast(`${SK[m.skill].name}: рівень ${slv(m.skill)}`);
     if (S.boss.hp <= 0) {
       const pool = ITEMS.filter(i => i.price && i.price < DROP && !S.own.includes(i.key)), it = pool[Math.floor(Math.random() * pool.length)];
-      S.chests.push({ why: `${BOSS[S.boss.id].name}: перемога!`, coins: bossCoins(bossMax()), item: it?.key, boss: 1 }); S.kills++;
+      S.chests.push({ why: `${BOSS[S.boss.id].name}: перемога!`, coins: bossCoins(bossMax()), item: it?.key, boss: 1, from: S.boss.id }); S.kills++;
       const lap = lapNo(); S.boss = bossNext(); log = S.boss.lap > lap ? `Усіх босів здолано! Починається коло ${S.boss.lap + 1}, HP босів більше.` : `Боса здолано! Наступний: ${BOSS[S.boss.id].name}.`;
     }
-    if (S.qs.length > 2 && S.qs.every(x => x.done) && !S.paid) { S.paid = true; S.perfect++; S.chests.push({ why: 'Усі квести закрито!', coins: 20 }); }
-    rewards(); draw();
-    float(`−${xp}`);
+    if (planN() > 2 && allDone() && !S.paid) { S.paid = true; S.perfect++; S.chests.push({ why: 'Усі квести закрито!', coins: 20 }); }
+    rewards(); draw(); talk(S.boss.hp === bossMax() || allDone() ? '' : rage() ? 'low' : 'hit');
+    float(`−${dmg}`);
     clearTimeout(timer); timer = setTimeout(() => { if (!sheet && S.tab === 'today' && !full) pop(true); }, 1100);
   }
 
@@ -472,21 +532,24 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const lost = mine().filter(k => S.sk[k] > 0).map(k => { const a = slv(k); S.sk[k] = Math.max(0, S.sk[k] - LV); return [k, a, slv(k)]; });
     S.hp = HP; log = lost.length ? 'HP впало до нуля, і всі скіли втратили 1 рівень. Рівень героя, монети й речі лишилися.' : 'HP впало до нуля. Герой відпочив і починає знову.'; return lost;
   }
-  // Закрити день. gap: скільки діб минуло; кожен пропущений день забирає MISS здоров’я, серія згорає.
+  // Закрити день. gap: скільки діб минуло; кожен день, де щось заплановано й нічого не зроблено, забирає MISS здоров’я, серія згорає.
   function closeDay(gap) {
-    const d = doneN(), n = S.qs.length, rest = S.set.rest, missed = gap - (d ? 1 : 0), clean = d && badOn() && !slips(), dead = !rest && S.hp <= 0; let won = false, used = false, fell = null;
-    if (d || !rest) S.past.push([d, n]); if (!rest) for (let i = 1; i < Math.min(gap, 7); i++) S.past.push([0, n]); S.past = S.past.slice(-6);
+    const d = doneN(), n = planN(), rest = S.set.rest, t = now(), plans = [[d, n]]; S.qs.forEach(m => { if (m.done) m.runs = [...(m.runs || []).filter(x => x !== t), t].slice(-7); });
+    for (let i = 1; i < Math.min(gap, 1000); i++) { const x = shift(t, i); plans.push([0, S.qs.filter(m => due(m, x)).length]); }
+    const missed = plans.filter(([a, b]) => !a && b).length, free = !d && !missed, clean = d && badOn() && !slips(), dead = !rest && S.hp <= 0; let won = false, used = false, fell = null;
+    if (d || !rest) S.past.push([d, n]); if (!rest) S.past.push(...plans.slice(1).slice(-6)); S.past = S.past.slice(-6);
     if (d) { S.streak++; S.hp = Math.min(HP, S.hp + 2 + (clean ? CLEAN.hp : 0)); if (clean) S.coins += CLEAN.coins; if (S.streak % FREEZE_DAYS === 0 && S.freeze < FREEZE_MAX) { S.freeze++; won = true; } log = clean ? `День без зривів: +${CLEAN.hp} HP і ${CLEAN.coins} монет.` : 'Герой відпочив і готовий до справ.'; }
+    if (free) log = rest ? 'Режим відпочинку: серію і здоров’я збережено.' : 'Вільний день: HP і серія збереглися.';
     rewards();
     if (missed > 0) {
       if (rest) log = 'Режим відпочинку: серію і здоров’я збережено.';
       else if (S.freeze >= missed) { S.freeze -= missed; used = true; log = 'Заморозка врятувала серію.'; }
-      else { const lost = MISS * missed; S.streak = 0; S.hp -= lost; log = missed > 1 ? `Пропущено днів: ${missed}. Герой втратив ${lost} HP.` : `Без квестів герой втратив ${lost} HP.`; }
+      else { const lost = MISS * missed; S.streak = 0; S.hp -= lost; log = missed > 1 ? `Пропущено днів: ${missed}. Герой втратив ${lost} HP.` : `Без квестів герой втратив ${lost} HP.`; const heal = Math.min(bossMax() - S.boss.hp, Math.round(bossMax() * REGEN) * missed); if (heal > 0) { S.boss.hp += heal; log += ` Бос відновив ${heal} HP.`; } }
     }
     if (dead || (!rest && S.hp <= 0)) fell = fall(); // навіть довга перерва коштує лише одного падіння
-    S.sad = missed > 0 && !rest; S.paid = false; S.qs.forEach(m => m.done = false); S.bad.list.forEach(b => b.lost = []);
+    S.sad = missed > 0 && !rest; S.paid = false; S.lastDare = S.dare?.k || ''; S.dare = null; S.qs.forEach(m => m.done = false); S.bad.list.forEach(b => b.lost = []);
     const text = log; if (won && missed <= 0) log = `Серія ${S.streak} днів: +1 заморозка в запас.`;
-    return { d, n, text, won, used, fell };
+    return { d, n, free, text, won, used, fell, say: speak(S.boss.id, S.sad ? 'back' : 'idle') };
   }
   // Справжня гра: перевірити, чи настала нова доба
   function roll() {
@@ -494,7 +557,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const t = dayKey(), gap = daysFrom(S.day, t); if (gap <= 0) return;
     clearTimeout(timer); const r = closeDay(gap); S.day = t; if (!S.visits.includes(t)) S.visits.push(t); S.tab = 'today'; tryOn = null; show({ k: 'morning', ...r });
   }
-  const clear = s => { clearTimeout(timer); S = s; tryOn = sheet = null; gifts = []; full = editLv = false; style = ''; log = ''; hit = 0; draw(false); };
+  const clear = s => { clearTimeout(timer); speech = ''; clearTimeout(talk.t); talk.t = setTimeout(() => talk(''), 1200); S = s; tryOn = sheet = null; gifts = []; full = editLv = false; style = ''; log = ''; hit = 0; draw(false); };
 
   const DO = {
     step: v => { $('#toast').className = ''; S.intro.step = +v; if (+v === 3) { const ok = offers().map(o => o.key); S.intro.quests = S.intro.quests?.filter(k => ok.includes(k)); if (!S.intro.quests?.length || S.intro.for !== S.intro.skills.join()) S.intro.quests = suggest(); S.intro.for = S.intro.skills.join(); } draw(false); },
@@ -503,7 +566,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     begin: () => {
       const I = S.intro; I.skills.forEach(k => S.sk[k] = 0); S.qs = offers().filter(o => I.quests.includes(o.key)).map((o, i) => ({ id: i + 1, name: o.name, skill: o.k, diff: o.diff, done: false }));
       S.card.pick = [...I.skills, 'health', 'power', 'mind', 'order', 'social', 'money'].slice(0, 6); S.intro = null; S.tab = 'today'; S.tried = {}; S.day = S.first = dayKey(); S.visits = [S.day]; navigator.storage?.persist?.().catch(() => {});
-      log = 'Диван-ненажера краде твій час. Виконай квест, щоб ударити!'; draw(false); $('.tick')?.focus({ preventScroll: true });
+      log = 'Диван-ненажера краде твій час. Виконай квест, щоб ударити!'; draw(false); talk(''); $('.tick')?.focus({ preventScroll: true });
     },
     install: async () => { const e = installer; installer = null; try { e.prompt(); await e.userChoice; } catch {} draw(); },
     feedback: () => show({ k: 'feedback' }), fb: v => { const [k, x] = v.split(','); S.fb[k] = S.fb[k] === x ? '' : x; draw(); },
@@ -515,16 +578,16 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
       const text = fbText().split('\n').map(tr).join('\n');
       try { await navigator.clipboard.writeText(text); fbDone('Відгук скопійовано. Встав його в чат'); } catch { const t = $('#fbad'); if (t) { t.insertAdjacentHTML('afterend', '<textarea class="px" id="fall" rows="6" readonly aria-label="Текст відгуку"></textarea>'); $('#fall').value = text; $('#fall').select(); } toast('Скопіюй виділений текст вручну'); }
     },
-    demo: () => clear({ ...fresh(), set: S.set }), restart: () => show({ k: 'restart' }), streak: () => show({ k: 'streak' }), backup: () => show({ k: 'backup' }),
+    demo: () => clear({ ...fresh(), set: S.set }), restart: () => show({ k: 'restart' }), later: () => show({ k: 'later' }), streak: () => show({ k: 'streak' }), backup: () => show({ k: 'backup' }),
     copy: async () => { try { await navigator.clipboard.writeText($('#bc').value); toast('Код скопійовано'); } catch { $('#bc').focus(); $('#bc').select(); toast('Скопіюй виділений код вручну'); } },
-    tab: v => { $('#toast').className = ''; S.tab = v; tryOn = null; editLv = false; style = ''; log = ''; draw(false); },
+    tab: v => { speech = ''; clearTimeout(talk.t); if (v === 'today') talk.t = setTimeout(() => talk(''), 1200); $('#toast').className = ''; S.tab = v; tryOn = null; editLv = false; style = ''; log = ''; draw(false); },
     tick: v => tick(+v),
     edit: v => show({ k: 'edit', m: S.qs.find(m => m.id === +v) || { id: 0, name: '', skill: 'health', diff: 'mid' } }),
     del: v => { S.qs = S.qs.filter(m => m.id !== +v); sheet = null; draw(); toast('Квест видалено'); },
     goalidea: v => addGoal(sheet.id, SK[sheet.id].path[v]), goal: v => checkGoal(sheet.id, +v), goaldel: v => { S.goals[sheet.id] = goalsOf(sheet.id).filter(g => g.id !== +v); draw(); },
     close: () => { const k = sheet; sheet = null; draw(); if (k) pop(); },
     end: () => show({ k: 'end' }),
-    next: () => { const r = closeDay(1); sheet = null; if (r.fell) return show({ k: 'morning', ...r }); draw(false); pop(); },
+    next: () => { const t = shift(now(), 1), r = closeDay(1); S.day = t; sheet = null; if (r.fell) return show({ k: 'morning', ...r }); draw(false); pop(); },
     bosses: () => show({ k: 'bosses' }), node: v => show({ k: 'node', id: v }), tree: () => { sheet = null; DO.tab('ach'); },
     slip: v => slip(+v),
     unslip: v => { S.hp = Math.min(HP, S.hp + S.bad.list.find(b => b.id === +v).lost.pop()); log = 'Зрив скасовано.'; draw(); if (!$(`#u${v}`)) $(`#b${v}`).focus({ preventScroll: true }); },
@@ -577,14 +640,16 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     if (id === 'fgood' || id === 'fbad') { S.fb[id.slice(1)] = value; save(); }
     if (id === 'hn') { S.name = value.trim(); save(); } if (id === 'pn') { S.pets[p] = { ...petLook(p), name: value.trim() }; save(); } if (['hn', 'pn'].includes(id)) { const c = $('.cap'), t = capText(); if (c) { c.textContent = t; c.hidden = !t; } } if (id === 'rt' && value) { S.set.time = value; save(); }
     if (e.target.id === 'ct') { S.card.title = e.target.value; cards(); save(); } });
+  document.addEventListener('change', e => { const { name, value } = e.target; if (name === 'wh') for (const k of ['days', 'week']) $('#w-' + k).hidden = value !== k; if (name === 'wh' || name === 'dy') $('#werr').textContent = ''; });
   document.addEventListener('submit', e => {
     e.preventDefault(); if (e.target.id === 'rf') { try { const n = unpack($('#rc').value); clear(n); toast('Героя відновлено'); roll(); } catch { $('#rerr').textContent = tr('Код не підійшов. Скопіюй його повністю й спробуй ще раз.'); } return; }
     if (e.target.id === 'gf') { addGoal(sheet.id, $('#gn').value); return; }
     if (e.target.id === 'bf') { const n = $('#bn').value.trim(); if (n) { $('#bn').value = ''; addBad(n, 1); } return; }
     const F = new FormData(e.target), m = sheet.m, name = $('#mn').value.trim(); if (!name) return;
-    const x = { name: name === tr(m.name) ? m.name : name, skill: F.get('sk') || m.skill, diff: F.get('df') || m.diff };
+    const x = { name: name === tr(m.name) ? m.name : name, skill: F.get('sk') || m.skill, diff: F.get('df') || m.diff, days: undefined, n: undefined }, wh = F.get('wh'), dy = F.getAll('dy').map(Number);
+    if (wh === 'days') { if (!dy.length) { $('#werr').textContent = tr('Обери хоча б один день.'); return; } if (dy.length < 7) x.days = dy; } if (wh === 'week') x.n = +F.get('wn');
     if (m.id) Object.assign(m, x); else S.qs.push({ id: Math.max(0, ...S.qs.map(q => q.id)) + 1, done: false, ...x });
-    sheet = null; draw(); toast(m.id ? 'Збережено' : 'Квест на дошці');
+    sheet = null; draw(); toast(m.id ? 'Збережено' : x.days && !x.days.includes(wday(now())) ? 'Квест з’явиться у свій день' : 'Квест на дошці');
   });
 
   // Версія 2 мала у 5 разів більший XP. Рівні героя й скілів при переході не змінюються.
@@ -599,7 +664,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     if (s?.v === 2) s = convert(s);
     if (s?.v === 3) s = { ...s, v: 4, xp: longer(s.xp) };
     if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, got: [], best: s.streak || 0, ...s, own: [...new Set([...f.own, ...(s.own || [])])], look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
-    draw(false); if (!S.demo && !S.intro && !S.visits.includes(dayKey()) && S.day === dayKey()) S.visits.push(dayKey()); roll();
+    draw(false); talk.t = setTimeout(() => talk(''), 1200); if (!S.demo && !S.intro && !S.visits.includes(dayKey()) && S.day === dayKey()) S.visits.push(dayKey()); roll();
   };
   document.fonts?.ready.then(cards); document.fonts?.addEventListener?.('loadingdone', cards);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) roll(); }); setInterval(roll, 60000);

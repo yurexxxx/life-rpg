@@ -231,8 +231,9 @@ function paint(cv, o, t = 0) {
   const feet = G + 11, bob = Math.floor(t / 4) % 2, hit = o.hit ?? 0, sh = (x, w) => { c.fillStyle = '#1c103344'; c.fillRect(x + 2, feet - 1, w - 4, 3); c.fillRect(x, feet, w, 1); };
   const pair = !!o.boss, hx = pair ? Math.max(8, Math.round(W * .27) - 22) : Math.round(W / 2 - 23 + (o.pet ? 9 : 0)), lunge = hit > 3 ? 8 : hit > 1 ? 4 : 0;
   if (o.boss) {
-    const b = boss(o.boss), bx = Math.min(W - 55, Math.round(W * .74) - 28) + (hit > 1 && hit < 5 ? hit % 2 * 3 : 0); sh(bx + 4, 48);
+    const b = boss(o.boss), bx = Math.min(W - 55, Math.round(W * .74) - 28) + (hit > 1 && hit < 5 ? hit % 2 * 3 : o.rage && t % 14 < 4 ? t % 2 : 0); sh(bx + 4, 48);
     c.drawImage(b, bx, feet - 44 + (hit ? 0 : 1 - bob));
+    if (o.rage) { c.globalAlpha = .18 + .1 * (Math.floor(t / 5) % 2); c.drawImage(red(b), bx, feet - 44 + (hit ? 0 : 1 - bob)); c.globalAlpha = 1; }
     if (hit === 4) { c.globalCompositeOperation = 'source-atop'; c.globalAlpha = .75; c.drawImage(white(b), bx, feet - 44); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; }
   }
   if (o.pet) { const px = pair ? hx - 10 : Math.max(0, hx - 23); sh(px + 3, 20); c.drawImage(pet(o.pet, o.mood === 'happy', o.petLook), px, feet - 22 - (hit > 2 ? 3 : 0)); }
@@ -243,7 +244,8 @@ const chest = open => get('C' + open, () => ({ p: { h: '#a5673a', d: '#7a4a2b', 
   if (open) { q(3, 3, 26, 9, 'd'); q(3, 3, 26, 2, 'y'); q(3, 3, 3, 9, 'y'); q(26, 3, 3, 9, 'y'); q(4, 12, 24, 5, 'k'); for (let i = 0; i < 6; i++) disc(7 + i * 4, 13 - i % 2, 2, 'y'); q(9, 11, 1, 2, 'w'); q(21, 11, 1, 2, 'w'); } else { q(4, 6, 24, 3, 'h'); q(3, 8, 26, 7, 'h'); q(3, 14, 26, 1, 'd'); q(7, 6, 3, 9, 'y'); q(22, 6, 3, 9, 'y'); }
   q(3, 16, 26, 12, 'h'); q(3, 21, 26, 1, 'd'); q(3, 16, 26, 2, 'y'); q(7, 16, 3, 12, 'y'); q(22, 16, 3, 12, 'y'); q(3, 26, 26, 2, 'y'); if (!open) { q(13, 12, 6, 8, 'y'); q(15, 15, 2, 3, 'k'); }
 } }), 32, 30);
-const white = s => s.white ??= (() => { const b = document.createElement('canvas'); b.width = s.width; b.height = s.height; const c = b.getContext('2d'); c.drawImage(s, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#fff'; c.fillRect(0, 0, 99, 99); return b; })();
+const red = s => white(s, 'red', '#ff2020');
+const white = (s, key = 'white', color = '#fff') => s[key] ??= (() => { const b = document.createElement('canvas'); b.width = s.width; b.height = s.height; const c = b.getContext('2d'); c.drawImage(s, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = color; c.fillRect(0, 0, 99, 99); return b; })();
 
 /* Річ окремо для плитки: обрізати по краях */
 function icon(cv, slot, id, look = {}) {

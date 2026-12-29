@@ -68,6 +68,7 @@ aside .ghost{margin-top:18px;width:auto;padding-inline:22px;color:var(--ink)}
 .quests li{display:flex;align-items:stretch;background:var(--card);min-height:66px}
 .quests .empty{align-items:center;padding:0 16px}
 .quests div{flex:1;padding:10px 4px 10px 12px;align-self:center}.quests b{display:block;font-weight:600;line-height:1.25}
+.when{display:block;font-size:14px;font-weight:600;color:light-dark(#4b3580,#c9b3ff);margin-top:2px}.quests .full{opacity:.6}.week2{margin-top:20px}.quests .mark{width:10px;flex:none;background:var(--c)}.seven{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}.seven[hidden]{display:none}.seven legend{grid-column:1/-1}.seven .opt span{padding:0}#werr:empty{display:none}#werr{color:light-dark(#b3202f,#ff8a94);font-weight:600}
 .meta{display:flex;flex-wrap:wrap;gap:0 12px;font-size:14px;color:var(--soft);margin-top:2px}
 .gain{display:inline-flex;align-items:center;gap:4px;font-size:14px;color:var(--soft)}.gain .ic{width:15px;height:15px;margin-left:5px}
 .tick{width:58px;background:var(--c);display:grid;place-items:center;flex:none;box-shadow:inset 5px 0 0 #ffffff40,inset -4px 0 0 #0002}
@@ -181,3 +182,10 @@ body.still *{animation:none!important;transition:none!important}body.still .dmg{
 /* Коло босів і падіння */
 .foes .tile{align-content:start}.foes .now{box-shadow:inset 0 0 0 4px var(--gold)}.foes .beat .art{opacity:.35}.foes .off .art{filter:brightness(.25);opacity:.5}
 .fell{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px}.fell li{display:flex;align-items:center;gap:8px;background:var(--card);padding:7px;font-size:14px}.fell div>b{display:block;font-weight:600;line-height:1.15}.fell div>span{display:flex;align-items:center;gap:5px;font-weight:700;font-size:16px}.fell i{border:5px solid transparent;border-left-color:#e8374f;margin-right:-5px}
+/* Репліки боса, слабке місце, виклик */
+.say{position:absolute;left:66px;right:166px;top:106px;background:#fff;color:#241838;padding:7px 9px 8px;font-size:14px;line-height:1.2;font-weight:600;border:3px solid #241838;animation:say .2s steps(3)}.say[hidden]{display:none}.say::after{content:'';position:absolute;right:-9px;bottom:8px;width:9px;height:9px;background:linear-gradient(#fff 0 0) 0 0/6px 6px no-repeat,#241838}
+@keyframes say{from{transform:scale(.8);opacity:0}}
+.x2{font:700 17px/1.2 Handjet,sans-serif;background:var(--gold);color:#241838;padding:0 6px}
+.dare{display:flex;align-items:center;gap:12px;background:var(--deep);color:#fff;padding:10px 12px;margin-bottom:16px}.dare .box{width:46px;height:46px;flex:none;background:#e8374f;color:#fff;display:grid;place-items:center;font:700 24px/1 Handjet,sans-serif}.dare div>b{display:block;font-weight:600;line-height:1.2}.dare div>span{font-size:14px;line-height:1.25;display:block;margin-top:2px;opacity:.85}.dare.won .box{background:#2fa06a}
+.foes small{font-size:13px;line-height:1.15;font-weight:600;color:light-dark(#8a5a00,#ffc93c)}
+.quote{background:var(--card);padding:10px 14px}.quote b{display:block;font-size:14px;color:var(--soft);font-weight:600}
