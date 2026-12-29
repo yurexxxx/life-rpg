@@ -1,5 +1,7 @@
+# На сайт ідуть лише файли гри, серверна частина лежить окремо в netlify/functions
 [build]
-  publish = "."
+  command = "rm -rf dist && mkdir dist && cp -r index.html style.css *.js manifest.webmanifest icons dist/"
+  publish = "dist"
 
 [[headers]]
   for = "/manifest.webmanifest"

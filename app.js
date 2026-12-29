@@ -116,7 +116,7 @@
     qs: [['Тренування', 'power', 'hard'], ['Англійська, 20 хвилин', 'eng', 'mid'], ['Випити 2 літри води', 'health', 'easy'], ['Прочитати 10 сторінок', 'mind', 'mid'], ['Записати витрати за день', 'money', 'easy']].map(([name, skill, diff], i) => ({ id: i + 1, name, skill, diff, done: false, ...(i ? {} : { n: 3 }) })),
     own: ITEMS.filter(i => i.price === 0).map(i => i.key), eq: { head: 'band', body: 'linen', arm: 'wood', pet: 'chin', bg: 'meadow' }, look: { hair: 'short', color: 0, skin: 0, eyes: 0, sex: 'm', beard: 'none' }, name: '', pets: {},
     set: { theme: 'auto', lang: 'uk', motion: true, sound: false, taunts: true, rest: false, remind: false, time: '20:00' },
-    slot: 'head', card: { title: 'Мої рівні скілів', lv: {}, pick: ['eng', 'mind', 'power', 'health', 'order', 'money'] }, tried: {},
+    slot: 'head', card: { title: 'Мої рівні скілів', lv: {}, pick: ['eng', 'mind', 'power', 'health', 'order', 'money'] }, tried: {}, rate: { on: false, key: '' },
     goals: { eng: [{ id: 1, t: 'Вивчити 300 слів', done: '2026-12-14', paid: 1 }, { id: 2, t: 'Просто розповісти про себе', done: '', paid: 0 }], power: [{ id: 1, t: '10 віджимань поспіль', done: '', paid: 0 }] }, goalPaid: {},
   });
 
@@ -260,10 +260,42 @@
     ach: () => `<div class="page top">${gear}<h2>Ачівки</h2><p class="lead">Відкрито ${S.got.length} з ${NODES.length}. Кожна відкриває наступну. Торкнись клітинки, щоб побачити умову й нагороду.</p>
       <div class="tree">${cell(NODES[0])}<div class="cols">${Object.entries(BRANCHES).map(([k, n]) => `<div><h3>${n}</h3>${NODES.filter(x => x.id[0] === k && x.from).map(cell).join('')}</div>`).join('')}</div></div></div>`,
 
-    card: () => `<div class="page top">${gear}<h2>Картка для сторіс</h2><button class="cardwrap" id="open" data-a="full" aria-label="Відкрити картку на весь екран">${card()}</button>
+    card: () => `<div class="page top">${gear}<h2>${part ? 'Картка для сторіс' : 'Рейтинг'}</h2><div class="seg">${[['', 'Рейтинг'], ['mine', 'Моя картка']].map(([k, n]) => `<button id="rt-${k}" data-a="part" data-v="${k}" aria-pressed="${part === k}">${n}</button>`).join('')}</div>${part ? story1() : rating()}</div>`,
+  };
+  const story1 = () => `<button class="cardwrap" id="open" data-a="full" aria-label="Відкрити картку на весь екран">${card()}</button>
       <button class="main px" id="shr" data-a="share">${IC.share}Поділитися</button><button class="ghost px" id="svp" data-a="savepic">Зберегти картинку</button>
       <label for="ct">Заголовок</label><input class="px" id="ct" maxlength="30" value="${esc(tr(S.card.title))}" autocomplete="off">
-      ${editLv ? `<p class="lead">Познач до шести скілів і постав свої рівні.</p><ul class="step">${mine().map(k => `<li><button class="box px" id="b-${k}" data-a="pick" data-v="${k}" aria-pressed="${S.card.pick.includes(k)}" aria-label="Показувати: ${SK[k].name}">${S.card.pick.includes(k) ? IC.check : ''}</button><b>${SK[k].name}</b><button class="px" id="m-${k}" data-a="lv" data-v="${k},-1" aria-label="${SK[k].name}: менше">−</button><output>${cardLv(k)}</output><button class="px" id="p-${k}" data-a="lv" data-v="${k},1" aria-label="${SK[k].name}: більше">+</button></li>`).join('')}</ul>` : '<button class="ghost px" id="elv" data-a="editlv">Обрати скіли й рівні</button>'}</div>`,
+      ${editLv ? `<p class="lead">Познач до шести скілів і постав свої рівні.</p><ul class="step">${mine().map(k => `<li><button class="box px" id="b-${k}" data-a="pick" data-v="${k}" aria-pressed="${S.card.pick.includes(k)}" aria-label="Показувати: ${SK[k].name}">${S.card.pick.includes(k) ? IC.check : ''}</button><b>${SK[k].name}</b><button class="px" id="m-${k}" data-a="lv" data-v="${k},-1" aria-label="${SK[k].name}: менше">−</button><output>${cardLv(k)}</output><button class="px" id="p-${k}" data-a="lv" data-v="${k},1" aria-label="${SK[k].name}: більше">+</button></li>`).join('')}</ul>` : '<button class="ghost px" id="elv" data-a="editlv">Обрати скіли й рівні</button>'}`;
+
+  /* Рейтинг: спільна таблиця на сервері (netlify/functions/rating.mjs). Участь лише за бажанням гравця. */
+  const API = '/api/rating', TOP = 50;
+  let part = '', board = null, netErr = '', busy = false, by = '', joinName = null, sent = '';
+  const inRate = () => S.rate.on && !S.demo && !S.intro, score = (r, k) => k ? r.sk[k] || 0 : r.xp;
+  // Дані з сервера написали інші гравці: лишаємо тільки те, що гра вміє показати
+  const safeRow = r => { const n = x => Number.isFinite(x) ? Math.max(0, Math.min(1e6, Math.round(x))) : 0; return { name: String(r?.name ?? '').slice(0, 32), xp: n(r?.xp), me: !!r?.me, sk: Object.fromEntries(Object.entries(r?.sk || {}).filter(([k]) => Object.hasOwn(SK, k)).map(([k, x]) => [k, n(x)])), look: safeLook(r?.look || {}), eq: { head: item('head:' + r?.eq?.head) ? r.eq.head : undefined, body: item('body:' + r?.eq?.body) ? r.eq.body : 'linen' } }; };
+  // Однаковий досвід дає однакове місце
+  const ranked = k => { const l = (board || []).filter(r => !k || score(r, k) > 0).sort((a, b) => score(b, k) - score(a, k)); return l.map(r => ({ ...r, i: board.indexOf(r), n: 1 + l.filter(x => score(x, k) > score(r, k)).length })); };
+  const place = k => ranked(k).find(r => r.me)?.n;
+  async function sync(method = inRate() ? 'POST' : 'GET', quiet) {
+    if (!location.protocol.startsWith('http')) { netErr = 'Рейтинг працює лише на сайті гри.'; return false; }
+    const me = S.rate.key, body = method === 'GET' ? undefined : JSON.stringify(method === 'DELETE' ? { key: me } : { key: me, name: S.name, xp: S.xp, sk: S.sk, look: S.look, eq: { head: S.eq.head, body: S.eq.body } });
+    busy = true; if (!quiet) redraw();
+    try {
+      const r = await fetch(API, { method, body, headers: body ? { 'content-type': 'application/json' } : {}, keepalive: !!quiet, cache: 'no-store' }), d = await r.json();
+      if (!r.ok) throw d.error; board = d.rows.map(safeRow); netErr = ''; if (method === 'POST') sent = body;
+    } catch (e) { netErr = e === 'full' ? 'У тестовому рейтингу вже немає вільних місць.' : 'Рейтинг не завантажився. Перевір інтернет і спробуй ще раз.'; }
+    busy = false; redraw(); return !netErr;
+  }
+  const redraw = () => { if (S.tab === 'card' && !part && !sheet && !full && !S.intro) draw(); };
+  const rateRow = (r, k) => `<li class="px ${r.me ? 'me' : ''}"><b class="n n${r.n}">${r.n}</b><span class="face"><canvas data-art="face,${r.i}"></canvas></span><span class="who"><b data-raw>${esc(r.name)}</b>${r.me ? '<small>Це ти</small>' : ''}</span><span class="lvl"><b>${k ? lvOf(score(r, k)) : level(r.xp).lv}</b>рівень</span></li>`;
+  const rating = () => {
+    const on = inRate(), keys = [...new Set([...mine(), ...(board || []).flatMap(r => Object.keys(r.sk).filter(k => r.sk[k]))])]; if (by && !keys.includes(by)) by = '';
+    const list = ranked(by), me = list.find(r => r.me), top = list.slice(0, TOP);
+    return `${S.demo ? '<p class="lead">Це герой із прикладу, тому в рейтингу його немає. Почни свою гру, щоб змагатися з іншими.</p>' : on ? `<p class="lead">${board ? me ? `Твоє місце: ${me.n} з ${list.length}.` : 'Тут тебе ще немає. Виконай квест цього скіла.' : 'Дивимося, хто попереду.'}</p>` : `<form class="join px" id="jf"><b>Змагайся з іншими гравцями</b><p>Інші побачать твоє ім’я, вигляд героя, рівень і рівні скілів. Квести, цілі та спокуси лишаться тільки в тебе.</p><label for="jn">Ім’я в рейтингу</label><input class="px" id="jn" required maxlength="16" value="${esc(joinName ?? S.name)}" autocomplete="off"><button class="main px" id="jb" ${busy ? 'disabled' : ''}>Приєднатися</button></form>`}
+      <div class="tabs places">${['', ...keys].map(k => { const n = on && board ? place(k) : 0; return `<button class="px" id="by-${k}" data-a="by" data-v="${k}" aria-pressed="${by === k}"><b>${k ? SK[k].name : 'Загальний'}</b>${n ? `<small>${n} місце</small>` : ''}</button>`; }).join('')}</div>
+      ${netErr ? `<p class="lead" role="alert">${netErr}</p>${location.protocol.startsWith('http') ? '<button class="ghost px" id="rr" data-a="rerate">Спробувати ще раз</button>' : ''}` : ''}
+      ${board ? `<ol class="rank">${top.map(r => rateRow(r, by)).join('') || `<li class="px empty">${by ? 'У цьому скілі ще ніхто не має досвіду.' : 'Поки що тут порожньо. Стань першим.'}</li>`}${me && !top.includes(me) ? rateRow(me, by) : ''}</ol>` : busy ? '<p class="lead">Завантажую рейтинг…</p>' : ''}
+      ${on ? '<button class="ghost px" id="lv0" data-a="leave">Вийти з рейтингу</button>' : ''}`;
   };
   const cardLv = k => S.card.lv[k] ?? slv(k);
   const card = () => '<canvas class="story" data-story width="1080" height="1920"></canvas>';
@@ -380,12 +412,13 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
 
   const pack = () => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(S))));
   // Код міг пошкодитися або прийти від когось: лишаємо тільки відомі скіли, речі й числа.
+  const safeLook = L => { const n = (x, max) => Number.isFinite(x) ? Math.max(0, Math.min(max, Math.round(x))) : 0, has = (o, k, d) => Object.hasOwn(o, String(k)) ? k : d; return { sex: L.sex === 'f' ? 'f' : 'm', hair: has(HAIR, L.hair, 'short'), beard: has(BEARDS, L.beard, 'none'), skin: n(L.skin, SKIN.length - 1), color: n(L.color, HAIRC.length - 1), eyes: n(L.eyes, EYES.length - 1) }; };
   function unpack(code) {
     const raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/\s/g, '')), c => c.charCodeAt(0)))), f = raw.demo ? fresh() : { ...newborn(), intro: null };
     if (![3, 4].includes(raw.v) || raw.intro) throw 0;
     if (raw.v === 3) raw.xp = longer(raw.xp);
     const num = (x, d, max = 1e6) => Number.isFinite(x) ? Math.max(0, Math.min(max, Math.round(x))) : d, str = (x, n) => String(x ?? '').slice(0, n), date = (x, d) => /^\d{4}-\d\d-\d\d$/.test(x) ? x : d;
-    const skills = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => SK[k]).map(([k, x]) => [k, num(x, 0)])), pick = (x, list, d) => list.includes(x) ? x : d, L = raw.look || {};
+    const skills = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => SK[k]).map(([k, x]) => [k, num(x, 0)])), pick = (x, list, d) => list.includes(x) ? x : d;
     const out = { ...f, tab: 'today', name: str(raw.name, 16), paid: !!raw.paid, sad: !!raw.sad, sk: { ...f.sk, ...skills(raw.sk) }, gone: skills(raw.gone), day: date(raw.day, f.day), first: date(raw.first, f.first), visits: (raw.visits || []).filter(x => date(x)), fb: { ...f.fb, sent: num(raw.fb?.sent, 0, 999) }, set: S.set };
     out.coins = Number.isFinite(raw.coins) ? Math.max(-1e4, Math.min(1e6, Math.round(raw.coins))) : f.coins; out.freeze = num(raw.freeze, f.freeze, FREEZE_MAX);
     for (const k of ['xp', 'topLv', 'streak', 'total', 'perfect', 'kills']) out[k] = num(raw[k], f[k]);
@@ -396,7 +429,8 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     out.bad = { on: !!raw.bad?.on, list: (raw.bad?.list || []).slice(0, BAD_MAX).map((b, i) => ({ id: i + 1, name: str(b.name, 40), hp: num(b.hp, 1, 3) || 1, lost: (b.lost || []).map(x => num(x, 0, 3)) })) };
     out.past = (raw.past || []).slice(-6).map(p => [num(p[0], 0), num(p[1], 0)]); out.own = [...new Set([...f.own, ...(raw.own || []).filter(item)])]; out.chests = (raw.chests || []).map(c => ({ why: str(c.why, 60).replace(/[<>&"]/g, ''), coins: num(c.coins, 20, 1000), item: item(c.item) ? c.item : undefined, boss: c.boss ? 1 : 0, from: Object.hasOwn(TAUNTS, String(c.from)) ? c.from : undefined }));
     out.eq = Object.fromEntries(Object.entries(raw.eq || {}).filter(([slot, id]) => out.own.includes(slot + ':' + id))); out.eq.bg ??= 'meadow'; out.eq.body ??= 'linen';
-    out.look = { sex: pick(L.sex, ['m', 'f'], 'm'), hair: pick(L.hair, Object.keys(HAIR), 'short'), beard: pick(L.beard, Object.keys(BEARDS), 'none'), skin: num(L.skin, 0, SKIN.length - 1), color: num(L.color, 0, HAIRC.length - 1), eyes: num(L.eyes, 0, EYES.length - 1) }; delete out.eq.wear;
+    out.look = safeLook(raw.look || {}); delete out.eq.wear;
+    out.rate = /^[0-9a-f]{32}$/.test(raw.rate?.key) ? { on: !!raw.rate.on, key: raw.rate.key } : S.rate;
     out.pets = Object.fromEntries(Object.entries(raw.pets || {}).filter(([k]) => PETS[k]).map(([k, p]) => [k, { name: str(p.name, 16), c: num(p.c, 0, PETC.length - 1), wear: out.own.includes('wear:' + p.wear) ? p.wear : 'none' }]));
     out.card = { title: str(raw.card?.title, 30), pick: (raw.card?.pick || []).filter(k => out.sk[k] != null).slice(0, 6), lv: Object.fromEntries(Object.entries(raw.card?.lv || {}).filter(([k]) => SK[k]).map(([k, x]) => [k, num(x, 0, 10)])) };
     out.goals = Object.fromEntries(Object.entries(raw.goals || {}).filter(([k, x]) => SK[k] && Array.isArray(x)).map(([k, x]) => { let n = 0; return [k, x.slice(0, 200).map((g, i) => ({ id: i + 1, t: str(g?.t, 60).trim(), done: date(g?.done, ''), paid: g?.paid ? 1 : 0 })).filter(g => g.t && (g.done || n++ < GOAL_MAX))]; }));
@@ -422,10 +456,11 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     document.querySelectorAll('[data-art]').forEach(c => {
       const [slot, id] = c.dataset.art.split(',');
       const put = (w, h, src, x, y) => { c.width = w; c.height = h; c.getContext('2d').drawImage(src, x, y); };
-      if (slot === 'hair' || slot === 'beard') put(30, 30, hero({}, { ...S.look, [slot]: id }), -7, -1);
+      if (slot === 'face') { const r = board?.[id]; if (r) put(26, 24, hero(r.eq, r.look, 'happy'), -9, -1); }
+      else if (slot === 'hair' || slot === 'beard') put(30, 30, hero({}, { ...S.look, [slot]: id }), -7, -1);
       else if (slot === 'wear') put(24, 22, pet(S.eq.pet || 'chin', true, { ...petLook(S.eq.pet || 'chin'), wear: id }), -1, -2);
       else icon(c, slot, slot === 'chest' ? !!id : id, slot === 'pet' ? petLook(id) : { sex: S.look.sex });
-      const big = c.closest('.glow'), max = big ? 132 : c.closest('.chestbar') ? 48 : c.closest('.loot') ? 48 : c.closest('.node') ? 56 : c.closest('.four') ? 62 : 78, k = Math.max(1, Math.min(big ? 5 : 4, (Math.max(c.width, c.height) > 39 ? Math.floor(max / Math.max(c.width, c.height) * 2) / 2 : Math.floor(max / Math.max(c.width, c.height))) || 1));
+      const big = c.closest('.glow'), max = big ? 132 : c.closest('.chestbar') ? 48 : c.closest('.loot') || slot === 'face' ? 52 : c.closest('.node') ? 56 : c.closest('.four') ? 62 : 78, k = Math.max(1, Math.min(big ? 5 : 4, (Math.max(c.width, c.height) > 39 ? Math.floor(max / Math.max(c.width, c.height) * 2) / 2 : Math.floor(max / Math.max(c.width, c.height))) || 1));
       c.style.width = c.width * k + 'px';
     });
     frame();
@@ -436,9 +471,9 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
   function draw(keep = true) {
     const tab = S.intro ? 'intro' : S.tab, bagY = keep ? $('.bag')?.scrollTop : 0;
     if (!S.intro) keepDare();
-    const f = document.activeElement?.id, old = $('.scroller'), y = keep && old ? old.scrollTop : 0, sy = keep ? $('.sheet')?.scrollTop : 0;
-    $('#view').innerHTML = `<div class="scroller v-${tab}">${VIEW[tab]()}</div>`; $('#nav').hidden = !!S.intro; $('.scroller').scrollTop = y; if (bagY && $('.bag')) $('.bag').scrollTop = bagY;
-    $('#nav').innerHTML = [['today', 'Квести', 'quest'], ['skills', 'Скіли', 'skills'], ['hero', 'Герой', 'hero'], ['ach', 'Ачівки', 'cup'], ['card', 'Картка', 'card']].map(([k, n, i]) => `<button id="n-${k}" data-a="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${IC[i]}${n}</button>`).join('');
+    const f = document.activeElement?.id, old = $('.scroller'), y = keep && old ? old.scrollTop : 0, sy = keep ? $('.sheet')?.scrollTop : 0, px = keep ? $('.places')?.scrollLeft : 0;
+    $('#view').innerHTML = `<div class="scroller v-${tab}">${VIEW[tab]()}</div>`; $('#nav').hidden = !!S.intro; $('.scroller').scrollTop = y; if (px && $('.places')) $('.places').scrollLeft = px; if (bagY && $('.bag')) $('.bag').scrollTop = bagY;
+    $('#nav').innerHTML = [['today', 'Квести', 'quest'], ['skills', 'Скіли', 'skills'], ['hero', 'Герой', 'hero'], ['ach', 'Ачівки', 'cup'], ['card', 'Рейтинг', 'podium']].map(([k, n, i]) => `<button id="n-${k}" data-a="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${IC[i]}${n}</button>`).join('');
     const o = $('#over'), open = sheet || full;
     o.hidden = !open; o.className = full ? 'full' : '';
     o.innerHTML = full ? `<button id="fx" data-a="unfull" aria-label="Закрити картку">${card()}</button>` : sheet ? `<div class="sheet ${sheet.shown ? '' : 'in'}" role="dialog" aria-modal="true" aria-label="Вікно">${SHEET[sheet.k](sheet)}</div>` : '';
@@ -446,7 +481,7 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     $('#view').inert = $('#nav').inert = !!open;
     $('#todo').innerHTML = TODO.map(([k, t]) => `<li class="${S.tried[k] ? 'ok' : ''}"><i class="px">${S.tried[k] ? IC.check : ''}</i>${t}</li>`).join('');
     if (f) (document.getElementById(f) || (sheet && $('.sheet button')))?.focus({ preventScroll: true });
-    $('#note').textContent = S.demo ? 'Квести, рівні й монети тут вигадані для прикладу. Зміни зберігаються лише у твоєму браузері.' : 'Прогрес зберігається лише в цьому браузері. Код збереження є в налаштуваннях.';
+    $('#note').textContent = S.demo ? 'Квести, рівні й монети тут вигадані для прикладу. Зміни зберігаються лише у твоєму браузері.' : S.rate.on ? 'Прогрес зберігається в цьому браузері. У рейтинг ідуть лише ім’я, вигляд героя й рівні.' : 'Прогрес зберігається лише в цьому браузері. Код збереження є в налаштуваннях.';
     LANG = S.set.lang; document.documentElement.lang = LANG; document.body.dataset.mode = S.set.theme; document.body.classList.toggle('still', !S.set.motion);
     translate($('main')); fit(); save();
   }
@@ -578,9 +613,11 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
       const text = fbText().split('\n').map(tr).join('\n');
       try { await navigator.clipboard.writeText(text); fbDone('Відгук скопійовано. Встав його в чат'); } catch { const t = $('#fbad'); if (t) { t.insertAdjacentHTML('afterend', '<textarea class="px" id="fall" rows="6" readonly aria-label="Текст відгуку"></textarea>'); $('#fall').value = text; $('#fall').select(); } toast('Скопіюй виділений текст вручну'); }
     },
-    demo: () => clear({ ...fresh(), set: S.set }), restart: () => show({ k: 'restart' }), later: () => show({ k: 'later' }), streak: () => show({ k: 'streak' }), backup: () => show({ k: 'backup' }),
+    demo: () => clear({ ...fresh(), set: S.set, rate: S.rate }), restart: () => show({ k: 'restart' }), later: () => show({ k: 'later' }), streak: () => show({ k: 'streak' }), backup: () => show({ k: 'backup' }),
     copy: async () => { try { await navigator.clipboard.writeText($('#bc').value); toast('Код скопійовано'); } catch { $('#bc').focus(); $('#bc').select(); toast('Скопіюй виділений код вручну'); } },
-    tab: v => { speech = ''; clearTimeout(talk.t); if (v === 'today') talk.t = setTimeout(() => talk(''), 1200); $('#toast').className = ''; S.tab = v; tryOn = null; editLv = false; style = ''; log = ''; draw(false); },
+    tab: v => { speech = ''; clearTimeout(talk.t); if (v === 'today') talk.t = setTimeout(() => talk(''), 1200); $('#toast').className = ''; S.tab = v; tryOn = null; editLv = false; style = ''; log = ''; draw(false); if (v === 'card') { part = ''; sync(); } },
+    part: v => { part = v; draw(false); if (!v) sync(); }, by: v => { by = v; draw(); }, rerate: () => sync(),
+    leave: async () => { if (await sync('DELETE')) { S.rate = { on: false, key: '' }; sent = ''; draw(); toast('Твій запис видалено'); } else toast('Не вдалося. Спробуй ще раз'); },
     tick: v => tick(+v),
     edit: v => show({ k: 'edit', m: S.qs.find(m => m.id === +v) || { id: 0, name: '', skill: 'health', diff: 'mid' } }),
     del: v => { S.qs = S.qs.filter(m => m.id !== +v); sheet = null; draw(); toast('Квест видалено'); },
@@ -627,9 +664,14 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     editlv: () => { editLv = true; draw(); },
     pick: k => { const p = S.card.pick; if (p.includes(k)) S.card.pick = p.filter(x => x !== k); else if (p.length < 6) p.push(k); else toast('На картці вміщається шість'); draw(); },
     lv: v => { const [k, d] = v.split(','); S.card.lv[k] = Math.min(10, Math.max(0, cardLv(k) + +d)); draw(); },
-    reset: () => clear({ ...newborn(), set: S.set }),
+    reset: () => clear({ ...newborn(), set: S.set, rate: S.rate }),
   };
   let picUrl = '';
+  async function join(name) {
+    if (!name || busy) return; S.name = name; joinName = null;
+    S.rate = { on: true, key: S.rate.key || [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('') };
+    if (await sync()) toast('Ти в рейтингу'); else { S.rate.on = false; draw(); }
+  }
   const fbDone = t => { S.fb.sent = Math.max(1, S.visits.length); sheet = null; draw(); toast(t); };
   const addQ = (s, i) => { const [name, diff] = s.ideas[i]; if (!S.qs.some(q => q.name === name)) S.qs.push({ id: Math.max(0, ...S.qs.map(q => q.id)) + 1, name, skill: s.id, diff, done: false }); };
 
@@ -639,10 +681,11 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     const { id, value } = e.target, p = S.eq.pet;
     if (id === 'fgood' || id === 'fbad') { S.fb[id.slice(1)] = value; save(); }
     if (id === 'hn') { S.name = value.trim(); save(); } if (id === 'pn') { S.pets[p] = { ...petLook(p), name: value.trim() }; save(); } if (['hn', 'pn'].includes(id)) { const c = $('.cap'), t = capText(); if (c) { c.textContent = t; c.hidden = !t; } } if (id === 'rt' && value) { S.set.time = value; save(); }
-    if (e.target.id === 'ct') { S.card.title = e.target.value; cards(); save(); } });
+    if (id === 'jn') joinName = value; if (e.target.id === 'ct') { S.card.title = e.target.value; cards(); save(); } });
   document.addEventListener('change', e => { const { name, value } = e.target; if (name === 'wh') for (const k of ['days', 'week']) $('#w-' + k).hidden = value !== k; if (name === 'wh' || name === 'dy') $('#werr').textContent = ''; });
   document.addEventListener('submit', e => {
     e.preventDefault(); if (e.target.id === 'rf') { try { const n = unpack($('#rc').value); clear(n); toast('Героя відновлено'); roll(); } catch { $('#rerr').textContent = tr('Код не підійшов. Скопіюй його повністю й спробуй ще раз.'); } return; }
+    if (e.target.id === 'jf') { join($('#jn').value.trim()); return; }
     if (e.target.id === 'gf') { addGoal(sheet.id, $('#gn').value); return; }
     if (e.target.id === 'bf') { const n = $('#bn').value.trim(); if (n) { $('#bn').value = ''; addBad(n, 1); } return; }
     const F = new FormData(e.target), m = sheet.m, name = $('#mn').value.trim(); if (!name) return;
@@ -665,9 +708,11 @@ ${has ? goalsUI(k) : `<h3>Приклади цілей</h3><ul class="eg">${s.pat
     if (s?.v === 3) s = { ...s, v: 4, xp: longer(s.xp) };
     if (s?.v === 4) { const f = fresh(); S = { ...f, goals: {}, got: [], best: s.streak || 0, ...s, own: [...new Set([...f.own, ...(s.own || [])])], look: { ...f.look, ...s.look }, fb: { ...f.fb, ...s.fb }, set: { ...f.set, ...s.set } }; }
     draw(false); talk.t = setTimeout(() => talk(''), 1200); if (!S.demo && !S.intro && !S.visits.includes(dayKey()) && S.day === dayKey()) S.visits.push(dayKey()); roll();
+    if (S.tab === 'card') sync(); else if (inRate()) sync('POST', true);
   };
   document.fonts?.ready.then(cards); document.fonts?.addEventListener?.('loadingdone', cards);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) roll(); }); setInterval(roll, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) roll(); else if (inRate() && !busy && !sent.includes(`"xp":${S.xp},`)) sync('POST', true); }); // досвід змінився: рейтинг оновлюється, коли гру згортають
+  setInterval(roll, 60000);
   if (WEB) {
     document.documentElement.classList.add('web');
     addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (S.intro?.step === 0 || sheet?.k === 'settings') draw(); });

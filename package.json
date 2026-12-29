@@ -1,0 +1,8 @@
+{
+  "name": "life-rpg",
+  "private": true,
+  "description": "Залежність потрібна лише серверній частині рейтингу (netlify/functions)",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
+  }
+}
